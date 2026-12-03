@@ -1,14 +1,34 @@
 using System.Diagnostics;
 using Microsoft.AspNetCore.Mvc;
 using Tawafar_v1.Models;
+using Tawafar_v1.Services;
 
 namespace Tawafar_v1.Controllers;
 
-public class HomeController : Controller
+public class HomeController(IMedicineSearchService medicineSearchService) : Controller
 {
-    public IActionResult Index()
+    private readonly IMedicineSearchService _medicineSearchService = medicineSearchService;
+
+    [HttpGet]
+    public async Task<IActionResult> Index(
+        string? query,
+        int? categoryId,
+        bool showOutOfStock = false,
+        string? area = null,
+        double? userLatitude = null,
+        double? userLongitude = null,
+        CancellationToken cancellationToken = default)
     {
-        return View();
+        var model = await _medicineSearchService.SearchAsync(
+            query,
+            categoryId,
+            showOutOfStock,
+            area,
+            userLatitude,
+            userLongitude,
+            cancellationToken);
+
+        return View(model);
     }
 
     public IActionResult Privacy()

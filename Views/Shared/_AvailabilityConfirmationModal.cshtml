@@ -1,0 +1,110 @@
+@{
+    var isAuthenticated = User.Identity?.IsAuthenticated == true;
+    var currentUrl = $"{Context.Request.Path}{Context.Request.QueryString}";
+    var loginUrl = Url.Page("/Account/Login", new { area = "Identity", returnUrl = currentUrl });
+}
+
+<div class="modal fade" id="confirmAvailabilityModal" tabindex="-1" aria-labelledby="confirmAvailabilityModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 shadow-lg rounded-4">
+            <div class="modal-header border-bottom-0 pb-0">
+                <div>
+                    <h5 class="modal-title fw-bold text-teal" id="confirmAvailabilityModalLabel">
+                        <i class="bi bi-patch-check me-2"></i>Report / Confirm Availability
+                    </h5>
+                    <p class="text-muted small mb-0" id="confirmModalSubtitle">Help keep Tawafar stock data accurate.</p>
+                </div>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+
+            <form asp-controller="Confirmation" asp-action="Submit" method="post" asp-antiforgery="true">
+                <div class="modal-body pt-3">
+                    <input type="hidden" name="PharmacyId" id="confirmPharmacyId" value="" />
+                    <input type="hidden" name="MedicineId" id="confirmMedicineId" value="" />
+                    <input type="hidden" name="ReturnUrl" id="confirmReturnUrl" value="@currentUrl" />
+
+                    @if (!isAuthenticated)
+                    {
+                        <div class="alert alert-info border-0 d-flex align-items-start gap-2 mb-0">
+                            <i class="bi bi-info-circle-fill fs-5 mt-1"></i>
+                            <div>
+                                <div class="fw-semibold">Sign in required</div>
+                                <div class="small mb-2">Please sign in to submit an availability confirmation or report a stock discrepancy.</div>
+                                <a href="@loginUrl" class="btn btn-teal btn-sm rounded-pill px-3">
+                                    <i class="bi bi-box-arrow-in-right me-1"></i>Sign In
+                                </a>
+                            </div>
+                        </div>
+                    }
+                    else
+                    {
+                        <p class="small text-secondary mb-3">
+                            What did you observe at this pharmacy? (Limit: 1 report per medicine per pharmacy every 24 hours.)
+                        </p>
+
+                        <div class="d-grid gap-2">
+                            <label class="border rounded-3 p-3 d-flex align-items-start gap-3 cursor-pointer bg-light-subtle">
+                                <input class="form-check-input mt-1" type="radio" name="Result" value="@((int)ConfirmationResult.Available)" checked />
+                                <div>
+                                    <div class="fw-semibold text-success">
+                                        <i class="bi bi-check-circle-fill me-1"></i>Available in Stock
+                                    </div>
+                                    <div class="small text-muted">I confirmed this medicine is currently available at the pharmacy.</div>
+                                </div>
+                            </label>
+
+                            <label class="border rounded-3 p-3 d-flex align-items-start gap-3 cursor-pointer bg-light-subtle">
+                                <input class="form-check-input mt-1" type="radio" name="Result" value="@((int)ConfirmationResult.OutOfStock)" />
+                                <div>
+                                    <div class="fw-semibold text-danger">
+                                        <i class="bi bi-x-circle-fill me-1"></i>Out of Stock
+                                    </div>
+                                    <div class="small text-muted">The pharmacy confirmed this medicine is currently out of stock.</div>
+                                </div>
+                            </label>
+
+                            <label class="border rounded-3 p-3 d-flex align-items-start gap-3 cursor-pointer bg-light-subtle">
+                                <input class="form-check-input mt-1" type="radio" name="Result" value="@((int)ConfirmationResult.Discrepancy)" />
+                                <div>
+                                    <div class="fw-semibold text-warning-emphasis">
+                                        <i class="bi bi-exclamation-triangle-fill text-warning me-1"></i>Listing Discrepancy
+                                    </div>
+                                    <div class="small text-muted">Strength, dosage form, or pharmacy availability details did not match.</div>
+                                </div>
+                            </label>
+                        </div>
+                    }
+                </div>
+                <div class="modal-footer border-top-0 pt-0">
+                    <button type="button" class="btn btn-light rounded-pill px-3" data-bs-dismiss="modal">Close</button>
+                    @if (isAuthenticated)
+                    {
+                        <button type="submit" class="btn btn-teal rounded-pill px-4">
+                            <i class="bi bi-send me-1"></i>Submit Feedback
+                        </button>
+                    }
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<script>
+    document.addEventListener('DOMContentLoaded', () => {
+        document.querySelectorAll('.js-open-confirm-modal').forEach((btn) => {
+            btn.addEventListener('click', () => {
+                const pharmacyInput = document.getElementById('confirmPharmacyId');
+                const medicineInput = document.getElementById('confirmMedicineId');
+                const returnUrlInput = document.getElementById('confirmReturnUrl');
+                const subtitle = document.getElementById('confirmModalSubtitle');
+
+                if (pharmacyInput) pharmacyInput.value = btn.dataset.pharmacyId || '';
+                if (medicineInput) medicineInput.value = btn.dataset.medicineId || '';
+                if (returnUrlInput && btn.dataset.returnUrl) returnUrlInput.value = btn.dataset.returnUrl;
+                if (subtitle) {
+                    subtitle.textContent = `${btn.dataset.medicineName} at ${btn.dataset.pharmacyName}`;
+                }
+            });
+        });
+    });
+</script>

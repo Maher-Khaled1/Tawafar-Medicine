@@ -24,6 +24,7 @@ builder.Services.AddScoped<IRankingService, RankingService>();
 builder.Services.AddScoped<IInventoryService, InventoryService>();
 builder.Services.AddScoped<ITrustService, TrustService>();
 builder.Services.AddScoped<IReservationService, ReservationService>();
+builder.Services.AddScoped<IMedicineSearchService, MedicineSearchService>();
 
 var app = builder.Build();
 

@@ -1,8 +1,490 @@
-﻿@{
-    ViewData["Title"] = "Home Page";
+﻿@model MedicineSearchPageViewModel
+@{
+    ViewData["Title"] = "Medicine Search & Discovery";
+    var isAuthenticated = User.Identity?.IsAuthenticated == true;
+    var currentUrl = $"{Context.Request.Path}{Context.Request.QueryString}";
+    var loginUrl = Url.Page("/Account/Login", new { area = "Identity", returnUrl = currentUrl });
 }
 
-<div class="text-center">
-    <h1 class="display-4">Welcome</h1>
-    <p>Learn about <a href="https://learn.microsoft.com/aspnet/core">building Web apps with ASP.NET Core</a>.</p>
+<section class="tawafar-hero p-4 p-md-5 mb-4">
+    <div class="row align-items-center g-4">
+        <div class="col-lg-8">
+            <span class="badge rounded-pill bg-white text-teal fw-semibold mb-2 px-3 py-2">
+                <i class="bi bi-shield-check me-1"></i>Verified Pharmacy Network • Cairo &amp; Qalyubia
+            </span>
+            <h1 class="display-6 fw-bold mb-2">Find Available Medicines Near You</h1>
+            <p class="mb-0 opacity-90">
+                Search verified pharmacies in English or Arabic, compare real-time freshness and trust scores, and reserve up to 3 units for quick pickup.
+            </p>
+        </div>
+        <div class="col-lg-4 text-lg-end">
+            <div class="bg-white bg-opacity-10 rounded-4 p-3 d-inline-block text-start">
+                <div class="small text-uppercase fw-semibold opacity-75">Active Search Area</div>
+                <div class="fs-5 fw-bold">
+                    <i class="bi bi-geo-alt-fill me-1"></i>@Model.ActiveLocationLabel
+                </div>
+            </div>
+        </div>
+    </div>
+</section>
+
+<section class="tawafar-search-panel p-3 p-md-4 mb-4">
+    <form asp-controller="Home" asp-action="Index" method="get" id="medicineSearchForm">
+        <input type="hidden" name="userLatitude" id="userLatitudeInput" value="@(Model.UserLatitude?.ToString(System.Globalization.CultureInfo.InvariantCulture))" />
+        <input type="hidden" name="userLongitude" id="userLongitudeInput" value="@(Model.UserLongitude?.ToString(System.Globalization.CultureInfo.InvariantCulture))" />
+
+        <div class="row g-3 align-items-end">
+            <div class="col-12 col-lg-4">
+                <label for="queryInput" class="form-label small fw-semibold text-secondary">Medicine Name or Ingredient</label>
+                <div class="input-group">
+                    <span class="input-group-text bg-white border-end-0 text-teal">
+                        <i class="bi bi-search"></i>
+                    </span>
+                    <input type="text"
+                           class="form-control border-start-0"
+                           id="queryInput"
+                           name="query"
+                           value="@Model.Query"
+                           placeholder="English, Arabic (بانادول), or generic..." />
+                </div>
+            </div>
+
+            <div class="col-12 col-sm-6 col-lg-3">
+                <label for="categorySelect" class="form-label small fw-semibold text-secondary">Category</label>
+                <select class="form-select" id="categorySelect" name="categoryId">
+                    <option value="">All Categories</option>
+                    @foreach (var category in Model.Categories)
+                    {
+                        <option value="@category.Id" selected="@(Model.CategoryId == category.Id)">
+                            @category.NameEn (@category.NameAr)
+                        </option>
+                    }
+                </select>
+            </div>
+
+            <div class="col-12 col-sm-6 col-lg-3">
+                <label for="areaSelect" class="form-label small fw-semibold text-secondary">Your Area</label>
+                <div class="input-group">
+                    <select class="form-select" id="areaSelect" name="area">
+                        @if (Model.UsingDeviceLocation)
+                        {
+                            <option value="custom" selected>My Current GPS Location</option>
+                        }
+                        @foreach (var area in Model.AreaOptions)
+                        {
+                            <option value="@area.Key" selected="@(!Model.UsingDeviceLocation && Model.SelectedArea == area.Key)">
+                                @area.Label (@area.Governorate)
+                            </option>
+                        }
+                    </select>
+                    <button type="button"
+                            class="btn btn-outline-teal"
+                            id="useMyLocationBtn"
+                            title="Use browser GPS location">
+                        <i class="bi bi-crosshair"></i>
+                    </button>
+                </div>
+            </div>
+
+            <div class="col-12 col-lg-2 d-grid">
+                <button type="submit" class="btn btn-teal fw-semibold">
+                    <i class="bi bi-search me-1"></i>Search
+                </button>
+            </div>
+        </div>
+
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mt-3 pt-3 border-top">
+            <div class="form-check form-switch mb-0">
+                <input class="form-check-input"
+                       type="checkbox"
+                       role="switch"
+                       id="showOutOfStockSwitch"
+                       name="showOutOfStock"
+                       value="true"
+                       checked="@Model.ShowOutOfStock" />
+                <label class="form-check-label small fw-medium" for="showOutOfStockSwitch">
+                    Show Out of Stock listings
+                </label>
+            </div>
+
+            <div class="d-flex align-items-center gap-3">
+                <span id="locationFeedback" class="small text-muted d-none"></span>
+                @if (!string.IsNullOrWhiteSpace(Model.Query) || Model.CategoryId.HasValue || Model.ShowOutOfStock || Model.UsingDeviceLocation)
+                {
+                    <a asp-controller="Home" asp-action="Index" class="btn btn-link btn-sm text-decoration-none text-secondary p-0">
+                        <i class="bi bi-arrow-counterclockwise me-1"></i>Reset filters
+                    </a>
+                }
+            </div>
+        </div>
+    </form>
+</section>
+
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+    <div>
+        <h2 class="h5 fw-bold mb-0">
+            Ranked Pharmacy Availability
+            <span class="badge rounded-pill bg-teal-subtle text-teal ms-2">@Model.TotalMatches</span>
+        </h2>
+    </div>
+    <div class="small text-muted">
+        <i class="bi bi-sliders me-1 text-teal"></i>
+        Smart Rank: Distance 35% • Reliability 30% • Freshness 20% • Stock 15%
+    </div>
 </div>
+
+@if (Model.Results.Count == 0)
+{
+    <div class="tawafar-card p-5 text-center">
+        <div class="display-6 text-teal mb-3">
+            <i class="bi bi-search"></i>
+        </div>
+        <h3 class="h5 fw-bold">No matching medicines found</h3>
+        <p class="text-muted mb-4">
+            Try clearing your search term, choosing another category, or enabling "Show Out of Stock listings".
+        </p>
+        <a asp-controller="Home" asp-action="Index" asp-route-showOutOfStock="true" class="btn btn-outline-teal rounded-pill px-4">
+            View All Verified Listings
+        </a>
+    </div>
+}
+else
+{
+    <div class="row g-4">
+        @foreach (var item in Model.Results)
+        {
+            var prescriptionBadgeClass = item.PrescriptionType switch
+            {
+                PrescriptionType.OTC => "bg-teal-subtle text-teal",
+                PrescriptionType.PrescriptionOnly => "bg-primary-subtle text-primary-emphasis",
+                PrescriptionType.Controlled => "bg-danger-subtle text-danger-emphasis",
+                _ => "bg-secondary-subtle text-secondary-emphasis"
+            };
+            var prescriptionText = item.PrescriptionType switch
+            {
+                PrescriptionType.OTC => "OTC",
+                PrescriptionType.PrescriptionOnly => "Prescription Only",
+                PrescriptionType.Controlled => "Controlled",
+                _ => item.PrescriptionType.ToString()
+            };
+
+            var statusBadgeClass = item.EffectiveStatus switch
+            {
+                AvailabilityStatus.Available => "bg-success",
+                AvailabilityStatus.LowStock => "badge-low-stock",
+                AvailabilityStatus.OutOfStock => "bg-danger",
+                AvailabilityStatus.Unknown => "bg-secondary",
+                _ => "bg-secondary"
+            };
+            var statusLabel = item.EffectiveStatus switch
+            {
+                AvailabilityStatus.Available => "Available",
+                AvailabilityStatus.LowStock => "Low Stock",
+                AvailabilityStatus.OutOfStock => "Out of Stock",
+                AvailabilityStatus.Unknown => "Unknown",
+                _ => item.EffectiveStatus.ToString()
+            };
+
+            var freshnessBadgeClass = item.FreshnessLabel switch
+            {
+                "Fresh" => "bg-success-subtle text-success-emphasis",
+                "Stale" => "bg-warning-subtle text-warning-emphasis",
+                _ => "bg-secondary-subtle text-secondary-emphasis"
+            };
+
+            var rankTooltip = $"Rank {item.TotalScore:0.0}/100 — Distance: {item.DistanceScore:0.0}, Reliability: {item.ReliabilityScoreComponent:0.0}, Freshness: {item.FreshnessScore:0}, Stock: {item.StockStatusScore:0}";
+
+            <div class="col-12 col-lg-6">
+                <article class="tawafar-card p-4 h-100 d-flex flex-column">
+                    <div class="d-flex justify-content-between align-items-start gap-2 mb-2">
+                        <div>
+                            <h3 class="h5 fw-bold mb-1">@item.MedicineNameEn</h3>
+                            <div class="text-teal fw-semibold mb-1" dir="rtl" lang="ar">@item.MedicineNameAr</div>
+                            <div class="small text-muted">
+                                <span class="fw-medium text-dark">@item.GenericName</span>
+                                &bull; @item.Strength
+                                &bull; @item.DosageForm (@item.PackageSize)
+                            </div>
+                        </div>
+                        <div class="text-end flex-shrink-0">
+                            <span class="badge rounded-pill @prescriptionBadgeClass px-2 py-1">@prescriptionText</span>
+                            <div class="small text-muted mt-1">@item.CategoryNameEn</div>
+                        </div>
+                    </div>
+
+                    <div class="d-flex flex-wrap align-items-center gap-2 my-3">
+                        <span class="badge @statusBadgeClass px-3 py-2 rounded-pill">
+                            @statusLabel
+                        </span>
+                        <span class="badge @freshnessBadgeClass rounded-pill px-2 py-1">
+                            <i class="bi bi-clock-history me-1"></i>@item.FreshnessLabel
+                        </span>
+                        <span class="small text-muted">@item.FreshnessText</span>
+
+                        @if (item.EffectiveStatus == AvailabilityStatus.Unknown && !string.IsNullOrWhiteSpace(item.UnknownReason))
+                        {
+                            <span class="small text-secondary fst-italic w-100">
+                                <i class="bi bi-info-circle me-1"></i>@item.UnknownReason
+                            </span>
+                        }
+                    </div>
+
+                    <div class="bg-light rounded-3 p-3 mb-3">
+                        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-1">
+                            <div class="fw-semibold text-dark">
+                                <i class="bi bi-hospital text-teal me-1"></i>@item.PharmacyName
+                            </div>
+                            @if (item.IsOpenNow)
+                            {
+                                <span class="badge bg-success-subtle text-success-emphasis rounded-pill">
+                                    <i class="bi bi-door-open me-1"></i>Open Now
+                                </span>
+                            }
+                            else
+                            {
+                                <span class="badge bg-danger-subtle text-danger-emphasis rounded-pill">
+                                    <i class="bi bi-door-closed me-1"></i>Closed
+                                </span>
+                            }
+                        </div>
+                        <div class="small text-muted mb-2">
+                            @item.District, @item.Governorate &bull; @item.Address
+                            <span class="d-block mt-1">
+                                <i class="bi bi-clock me-1"></i>Hours (Egypt): @item.OpeningHoursText
+                            </span>
+                        </div>
+                        <div class="d-flex flex-wrap align-items-center gap-2 pt-2 border-top">
+                            <span class="badge bg-white text-dark border rounded-pill">
+                                <i class="bi bi-geo-alt text-teal me-1"></i>@item.DistanceKm.ToString("0.0") km
+                            </span>
+
+                            @if (item.IsNewPharmacy)
+                            {
+                                <span class="badge bg-info-subtle text-info-emphasis rounded-pill"
+                                      data-bs-toggle="tooltip"
+                                      title="Fewer than 10 verified interactions — using 65% neutral baseline">
+                                    <i class="bi bi-stars me-1"></i>New Pharmacy
+                                </span>
+                            }
+                            else
+                            {
+                                <span class="badge bg-white text-dark border rounded-pill">
+                                    <i class="bi bi-award text-teal me-1"></i>Reliability @item.ReliabilityScore.ToString("0.#")%
+                                </span>
+                            }
+
+                            <span class="badge rounded-pill tawafar-rank-pill ms-auto"
+                                  data-bs-toggle="tooltip"
+                                  data-bs-placement="top"
+                                  title="@rankTooltip">
+                                <i class="bi bi-graph-up-arrow me-1"></i>Rank @item.TotalScore.ToString("0.0")
+                            </span>
+                        </div>
+                    </div>
+
+                    <div class="mt-auto">
+                        <div class="d-flex flex-wrap gap-2">
+                            @if (item.IsControlled)
+                            {
+                                <button type="button" class="btn btn-outline-secondary btn-sm rounded-pill px-3" disabled>
+                                    <i class="bi bi-lock-fill me-1"></i>Reserve
+                                </button>
+                            }
+                            else if (!item.CanReserve)
+                            {
+                                <button type="button" class="btn btn-outline-secondary btn-sm rounded-pill px-3" disabled>
+                                    <i class="bi bi-bookmark-x me-1"></i>Reserve
+                                </button>
+                            }
+                            else
+                            {
+                                <button type="button"
+                                        class="btn btn-teal btn-sm rounded-pill px-3 js-open-reserve-modal"
+                                        data-bs-toggle="modal"
+                                        data-bs-target="#reserveModal"
+                                        data-pharmacy-id="@item.PharmacyId"
+                                        data-medicine-id="@item.MedicineId"
+                                        data-medicine-name="@item.MedicineNameEn (@item.Strength)"
+                                        data-pharmacy-name="@item.PharmacyName">
+                                    <i class="bi bi-bookmark-plus me-1"></i>Reserve
+                                </button>
+                            }
+
+                            <button type="button"
+                                    class="btn btn-outline-teal btn-sm rounded-pill px-3 js-open-confirm-modal"
+                                    data-bs-toggle="modal"
+                                    data-bs-target="#confirmAvailabilityModal"
+                                    data-pharmacy-id="@item.PharmacyId"
+                                    data-medicine-id="@item.MedicineId"
+                                    data-medicine-name="@item.MedicineNameEn (@item.Strength)"
+                                    data-pharmacy-name="@item.PharmacyName"
+                                    data-return-url="@currentUrl">
+                                <i class="bi bi-patch-check me-1"></i>Report / Confirm Stock
+                            </button>
+                        </div>
+
+                        @if (item.IsControlled)
+                        {
+                            <div class="small text-danger mt-2">
+                                <i class="bi bi-shield-exclamation me-1"></i>
+                                Controlled medicines cannot be reserved online per regulatory guidelines.
+                            </div>
+                        }
+                        else if (!item.CanReserve)
+                        {
+                            <div class="small text-muted mt-2">
+                                <i class="bi bi-info-circle me-1"></i>
+                                Reservations are only enabled for Available or Low Stock items.
+                            </div>
+                        }
+                    </div>
+                </article>
+            </div>
+        }
+    </div>
+}
+
+<!-- Reservation Modal -->
+<div class="modal fade" id="reserveModal" tabindex="-1" aria-labelledby="reserveModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 shadow-lg rounded-4">
+            <div class="modal-header border-bottom-0 pb-0">
+                <div>
+                    <h5 class="modal-title fw-bold text-teal" id="reserveModalLabel">
+                        <i class="bi bi-bookmark-plus me-2"></i>Reserve Medicine
+                    </h5>
+                    <p class="text-muted small mb-0" id="reserveModalSubtitle">Reserve up to 3 units for pharmacy pickup.</p>
+                </div>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+
+            <form asp-controller="Reservation" asp-action="Create" method="post" asp-antiforgery="true">
+                <div class="modal-body pt-3">
+                    <input type="hidden" name="PharmacyId" id="reservePharmacyId" value="" />
+                    <input type="hidden" name="MedicineId" id="reserveMedicineId" value="" />
+                    <input type="hidden" name="ReturnUrl" value="@currentUrl" />
+
+                    @if (!isAuthenticated)
+                    {
+                        <div class="alert alert-info border-0 d-flex align-items-start gap-2 mb-0">
+                            <i class="bi bi-info-circle-fill fs-5 mt-1"></i>
+                            <div>
+                                <div class="fw-semibold">Sign in required</div>
+                                <div class="small mb-2">Please sign in to reserve medicines and receive your 4-digit pickup code.</div>
+                                <a href="@loginUrl" class="btn btn-teal btn-sm rounded-pill px-3">
+                                    <i class="bi bi-box-arrow-in-right me-1"></i>Sign In to Reserve
+                                </a>
+                            </div>
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="mb-3">
+                            <label for="reserveQuantitySelect" class="form-label fw-semibold">Quantity (1–3 units)</label>
+                            <select class="form-select" id="reserveQuantitySelect" name="Quantity">
+                                <option value="1" selected>1 unit</option>
+                                <option value="2">2 units</option>
+                                <option value="3">3 units</option>
+                            </select>
+                        </div>
+
+                        <div class="alert alert-light border small text-secondary mb-0">
+                            <ul class="mb-0 ps-3">
+                                <li>Maximum 3 units per reservation and 2 active reservations per account.</li>
+                                <li>The pharmacy has 10 minutes to confirm; upon confirmation you receive a 4-digit pickup code valid for 2 hours.</li>
+                            </ul>
+                        </div>
+                    }
+                </div>
+                <div class="modal-footer border-top-0 pt-0">
+                    <button type="button" class="btn btn-light rounded-pill px-3" data-bs-dismiss="modal">Close</button>
+                    @if (isAuthenticated)
+                    {
+                        <button type="submit" class="btn btn-teal rounded-pill px-4">
+                            <i class="bi bi-check2-circle me-1"></i>Confirm Reservation
+                        </button>
+                    }
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<partial name="_AvailabilityConfirmationModal" />
+
+@section Scripts {
+    <script>
+        (() => {
+            document.querySelectorAll('[data-bs-toggle="tooltip"]').forEach((el) => {
+                new bootstrap.Tooltip(el);
+            });
+
+            const areaSelect = document.getElementById('areaSelect');
+            const latInput = document.getElementById('userLatitudeInput');
+            const lngInput = document.getElementById('userLongitudeInput');
+            const useLocBtn = document.getElementById('useMyLocationBtn');
+            const locFeedback = document.getElementById('locationFeedback');
+            const searchForm = document.getElementById('medicineSearchForm');
+
+            if (areaSelect) {
+                areaSelect.addEventListener('change', () => {
+                    if (areaSelect.value !== 'custom') {
+                        latInput.value = '';
+                        lngInput.value = '';
+                    }
+                });
+            }
+
+            if (useLocBtn && navigator.geolocation) {
+                useLocBtn.addEventListener('click', () => {
+                    useLocBtn.disabled = true;
+                    if (locFeedback) {
+                        locFeedback.textContent = 'Detecting your current location...';
+                        locFeedback.classList.remove('d-none', 'text-danger');
+                        locFeedback.classList.add('text-teal');
+                    }
+
+                    navigator.geolocation.getCurrentPosition(
+                        (position) => {
+                            latInput.value = position.coords.latitude.toFixed(6);
+                            lngInput.value = position.coords.longitude.toFixed(6);
+
+                            let customOpt = areaSelect.querySelector('option[value="custom"]');
+                            if (!customOpt) {
+                                customOpt = document.createElement('option');
+                                customOpt.value = 'custom';
+                                customOpt.textContent = 'My Current GPS Location';
+                                areaSelect.prepend(customOpt);
+                            }
+                            areaSelect.value = 'custom';
+                            searchForm.submit();
+                        },
+                        () => {
+                            useLocBtn.disabled = false;
+                            if (locFeedback) {
+                                locFeedback.textContent = 'Could not access browser location. Please pick an area from the list.';
+                                locFeedback.classList.remove('d-none', 'text-teal');
+                                locFeedback.classList.add('text-danger');
+                            }
+                        },
+                        { enableHighAccuracy: false, timeout: 8000 }
+                    );
+                });
+            } else if (useLocBtn) {
+                useLocBtn.disabled = true;
+                useLocBtn.title = 'Geolocation is not supported by your browser';
+            }
+
+            document.querySelectorAll('.js-open-reserve-modal').forEach((btn) => {
+                btn.addEventListener('click', () => {
+                    document.getElementById('reservePharmacyId').value = btn.dataset.pharmacyId || '';
+                    document.getElementById('reserveMedicineId').value = btn.dataset.medicineId || '';
+                    const subtitle = document.getElementById('reserveModalSubtitle');
+                    if (subtitle) {
+                        subtitle.textContent = `${btn.dataset.medicineName} at ${btn.dataset.pharmacyName}`;
+                    }
+                });
+            });
+        })();
+    </script>
+}

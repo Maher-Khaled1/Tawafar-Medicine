@@ -1,0 +1,162 @@
+@model MyReservationsViewModel
+@{
+    ViewData["Title"] = "My Reservations";
+    var returnUrl = Url.Action("MyReservations", "Reservation");
+}
+
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
+    <div>
+        <h1 class="h3 fw-bold mb-1">
+            <i class="bi bi-bookmark-check text-teal me-2"></i>My Reservations
+        </h1>
+        <p class="text-muted mb-0">
+            Track your medicine reservations, pickup codes, and share availability feedback after visiting the pharmacy.
+        </p>
+    </div>
+    <div class="d-flex align-items-center gap-2">
+        <span class="badge rounded-pill bg-teal-subtle text-teal px-3 py-2">
+            Active: @Model.ActiveCount / 2
+        </span>
+        <a asp-controller="Home" asp-action="Index" class="btn btn-teal rounded-pill px-3">
+            <i class="bi bi-search me-1"></i>Search Medicines
+        </a>
+    </div>
+</div>
+
+@if (Model.Reservations.Count == 0)
+{
+    <div class="tawafar-card p-5 text-center">
+        <div class="display-6 text-teal mb-3">
+            <i class="bi bi-bookmark"></i>
+        </div>
+        <h2 class="h5 fw-bold">You have no reservations yet</h2>
+        <p class="text-muted mb-4">
+            Search for medicines at verified pharmacies and reserve up to 3 units for pickup.
+        </p>
+        <a asp-controller="Home" asp-action="Index" class="btn btn-teal rounded-pill px-4">
+            <i class="bi bi-search me-1"></i>Find Medicines
+        </a>
+    </div>
+}
+else
+{
+    <div class="row g-4">
+        @foreach (var item in Model.Reservations)
+        {
+            var statusBadgeClass = item.Status switch
+            {
+                ReservationStatus.PendingConfirmation => "bg-warning text-dark",
+                ReservationStatus.Confirmed => "bg-success",
+                ReservationStatus.Fulfilled => "bg-primary",
+                ReservationStatus.CancelledByUser => "bg-secondary",
+                ReservationStatus.CancelledByPharmacy => "bg-danger",
+                ReservationStatus.Expired => "bg-dark",
+                _ => "bg-secondary"
+            };
+            var statusLabel = item.Status switch
+            {
+                ReservationStatus.PendingConfirmation => "Pending Confirmation",
+                ReservationStatus.Confirmed => "Confirmed",
+                ReservationStatus.Fulfilled => "Fulfilled",
+                ReservationStatus.CancelledByUser => "Cancelled by You",
+                ReservationStatus.CancelledByPharmacy => "Cancelled by Pharmacy",
+                ReservationStatus.Expired => "Expired",
+                _ => item.Status.ToString()
+            };
+
+            <div class="col-12 col-lg-6">
+                <article class="tawafar-card p-4 h-100 d-flex flex-column">
+                    <div class="d-flex justify-content-between align-items-start gap-2 mb-3">
+                        <div>
+                            <div class="small text-muted mb-1">Reservation #@item.Id</div>
+                            <h2 class="h5 fw-bold mb-1">@item.MedicineNameEn</h2>
+                            <div class="text-teal fw-semibold mb-1" dir="rtl" lang="ar">@item.MedicineNameAr</div>
+                            <div class="small text-muted">
+                                @item.GenericName &bull; @item.Strength &bull; @item.DosageForm
+                            </div>
+                        </div>
+                        <div class="text-end flex-shrink-0">
+                            <span class="badge rounded-pill @statusBadgeClass px-3 py-2">@statusLabel</span>
+                            <div class="mt-2">
+                                <span class="badge bg-light text-dark border rounded-pill px-2 py-1">
+                                    Qty: @item.Quantity @(item.Quantity == 1 ? "unit" : "units")
+                                </span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="bg-light rounded-3 p-3 mb-3 small">
+                        <div class="fw-semibold text-dark mb-1">
+                            <i class="bi bi-hospital text-teal me-1"></i>@item.PharmacyName
+                        </div>
+                        <div class="text-muted">
+                            @item.PharmacyDistrict, @item.PharmacyGovernorate &bull; @item.PharmacyAddress
+                        </div>
+                        <div class="text-muted mt-1">
+                            <i class="bi bi-telephone me-1"></i>@item.PharmacyPhone
+                        </div>
+                    </div>
+
+                    @if (item.Status == ReservationStatus.Confirmed && !string.IsNullOrWhiteSpace(item.PickupCode))
+                    {
+                        <div class="tawafar-pickup-box p-3 text-center mb-3">
+                            <div class="small text-uppercase fw-bold text-teal mb-1">
+                                <i class="bi bi-upc-scan me-1"></i>4-Digit Pickup Code
+                            </div>
+                            <div class="display-6 fw-bold text-dark tawafar-pickup-digits">@item.PickupCode</div>
+                            <div class="small text-muted mt-1">Show this code to the pharmacist before expiry.</div>
+                        </div>
+                    }
+
+                    @if (!string.IsNullOrWhiteSpace(item.CancelReason))
+                    {
+                        <div class="alert alert-danger py-2 px-3 small border-0 mb-3">
+                            <strong>Reason:</strong> @item.CancelReason
+                        </div>
+                    }
+
+                    <div class="d-flex flex-wrap justify-content-between gap-2 small text-muted mb-3">
+                        <span>
+                            <i class="bi bi-calendar-plus me-1"></i>Created: @item.CreatedAtLocal.ToString("dd MMM yyyy, hh:mm tt")
+                        </span>
+                        <span class="@(item.IsWindowExpired ? "text-danger fw-semibold" : "")">
+                            <i class="bi bi-hourglass-split me-1"></i>Expires: @item.ExpiresAtLocal.ToString("dd MMM yyyy, hh:mm tt")
+                            @if (item.IsWindowExpired)
+                            {
+                                <span>(Window elapsed)</span>
+                            }
+                        </span>
+                    </div>
+
+                    <div class="mt-auto d-flex flex-wrap gap-2 pt-2 border-top">
+                        @if (item.CanCancel)
+                        {
+                            <form asp-controller="Reservation" asp-action="Cancel" method="post" asp-antiforgery="true" class="d-inline">
+                                <input type="hidden" name="id" value="@item.Id" />
+                                <button type="submit"
+                                        class="btn btn-outline-danger btn-sm rounded-pill px-3"
+                                        onclick="return confirm('Cancel this reservation and release the reserved stock?');">
+                                    <i class="bi bi-x-circle me-1"></i>Cancel Reservation
+                                </button>
+                            </form>
+                        }
+
+                        <button type="button"
+                                class="btn btn-outline-teal btn-sm rounded-pill px-3 js-open-confirm-modal"
+                                data-bs-toggle="modal"
+                                data-bs-target="#confirmAvailabilityModal"
+                                data-pharmacy-id="@item.PharmacyId"
+                                data-medicine-id="@item.MedicineId"
+                                data-medicine-name="@item.MedicineNameEn (@item.Strength)"
+                                data-pharmacy-name="@item.PharmacyName"
+                                data-return-url="@returnUrl">
+                            <i class="bi bi-question-circle me-1"></i>Did you find this medicine?
+                        </button>
+                    </div>
+                </article>
+            </div>
+        }
+    </div>
+}
+
+<partial name="_AvailabilityConfirmationModal" />

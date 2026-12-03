@@ -1,5 +1,16 @@
+:root {
+  --tawafar-teal: #0d9488;
+  --tawafar-teal-dark: #0f766e;
+  --tawafar-teal-subtle: #ccfbf1;
+  --tawafar-emerald: #10b981;
+  --tawafar-surface: #f4f8f8;
+  --tawafar-border: #e2eceb;
+}
+
 html {
   font-size: 14px;
+  position: relative;
+  min-height: 100%;
 }
 
 @media (min-width: 768px) {
@@ -8,24 +19,122 @@ html {
   }
 }
 
-.btn:focus, .btn:active:focus, .btn-link.nav-link:focus, .form-control:focus, .form-check-input:focus {
-  box-shadow: 0 0 0 0.1rem white, 0 0 0 0.25rem #258cfb;
+body.tawafar-body {
+  background-color: var(--tawafar-surface);
+  color: #1e293b;
+  margin-bottom: 72px;
 }
 
-html {
-  position: relative;
-  min-height: 100%;
+.tawafar-navbar {
+  box-shadow: 0 2px 12px rgba(15, 118, 110, 0.06);
 }
 
-body {
-  margin-bottom: 60px;
+.tawafar-brand-mark {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, var(--tawafar-teal), var(--tawafar-emerald));
+  color: #ffffff;
+  font-size: 1.05rem;
 }
 
-.form-floating > .form-control-plaintext::placeholder, .form-floating > .form-control::placeholder {
-  color: var(--bs-secondary-color);
-  text-align: end;
+.text-teal {
+  color: var(--tawafar-teal-dark) !important;
 }
 
-.form-floating > .form-control-plaintext:focus::placeholder, .form-floating > .form-control:focus::placeholder {
-  text-align: start;
+.bg-teal-subtle {
+  background-color: var(--tawafar-teal-subtle) !important;
+}
+
+.btn-teal {
+  background-color: var(--tawafar-teal);
+  border-color: var(--tawafar-teal);
+  color: #ffffff;
+}
+
+.btn-teal:hover,
+.btn-teal:focus {
+  background-color: var(--tawafar-teal-dark);
+  border-color: var(--tawafar-teal-dark);
+  color: #ffffff;
+}
+
+.btn-outline-teal {
+  color: var(--tawafar-teal-dark);
+  border-color: var(--tawafar-teal);
+  background-color: #ffffff;
+}
+
+.btn-outline-teal:hover,
+.btn-outline-teal:focus {
+  background-color: var(--tawafar-teal);
+  border-color: var(--tawafar-teal);
+  color: #ffffff;
+}
+
+.btn:focus,
+.btn:active:focus,
+.btn-link.nav-link:focus,
+.form-control:focus,
+.form-select:focus,
+.form-check-input:focus {
+  box-shadow: 0 0 0 0.2rem rgba(13, 148, 136, 0.22);
+  border-color: var(--tawafar-teal);
+}
+
+.tawafar-hero {
+  background: linear-gradient(135deg, #0f766e 0%, #0d9488 55%, #10b981 100%);
+  border-radius: 1.25rem;
+  color: #ffffff;
+  box-shadow: 0 12px 30px rgba(13, 148, 136, 0.16);
+}
+
+.tawafar-search-panel {
+  background-color: #ffffff;
+  border-radius: 1rem;
+  border: 1px solid var(--tawafar-border);
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.06);
+}
+
+.tawafar-card {
+  background-color: #ffffff;
+  border: 1px solid var(--tawafar-border);
+  border-radius: 1rem;
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.04);
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.tawafar-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 10px 24px rgba(15, 118, 110, 0.1);
+}
+
+.tawafar-rank-pill {
+  background-color: #ecfdf5;
+  border: 1px solid #a7f3d0;
+  color: #065f46;
+  cursor: help;
+}
+
+.badge-low-stock {
+  background-color: #f97316;
+  color: #ffffff;
+}
+
+.tawafar-pickup-box {
+  background: linear-gradient(135deg, #ecfdf5 0%, #ccfbf1 100%);
+  border: 2px dashed var(--tawafar-teal);
+  border-radius: 0.85rem;
+}
+
+.tawafar-pickup-digits {
+  letter-spacing: 0.35rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.footer {
+  position: absolute;
+  bottom: 0;
+  width: 100%;
+  line-height: normal;
 }
