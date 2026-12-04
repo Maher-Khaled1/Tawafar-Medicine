@@ -1,0 +1,241 @@
+@model PharmacyOverviewViewModel
+@{
+    ViewData["Title"] = "Pharmacy Dashboard";
+}
+
+@if (!Model.HasPharmacy)
+{
+    <div class="tawafar-card p-5 text-center">
+        <div class="display-6 text-teal mb-3">
+            <i class="bi bi-hospital"></i>
+        </div>
+        <h1 class="h4 fw-bold mb-2">No Pharmacy Linked to Your Account</h1>
+        <p class="text-muted mb-0">
+            Please contact a Tawafar administrator to register and link your pharmacy profile.
+        </p>
+    </div>
+    return;
+}
+
+<partial name="_PharmacyHeader" model="Model.Header" />
+
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
+    <div>
+        <h2 class="h5 fw-bold mb-1">Overview &amp; Trust Performance</h2>
+        <p class="small text-muted mb-0">
+            Keep stock fresh within 24 hours and confirm reservations promptly to maximize your search ranking.
+        </p>
+    </div>
+    <form asp-controller="Pharmacy" asp-action="ConfirmInventory" method="post" asp-antiforgery="true">
+        <input type="hidden" name="pharmacyId" value="@Model.Header.PharmacyId" />
+        <input type="hidden" name="returnAction" value="Index" />
+        <button type="submit"
+                class="btn btn-teal rounded-pill px-4 fw-semibold"
+                disabled="@(Model.TotalInventoryCount == 0)"
+                onclick="return confirm('Confirm all @Model.TotalInventoryCount inventory item(s) as accurate right now?');">
+            <i class="bi bi-check2-all me-1"></i>Confirm Entire Inventory
+        </button>
+    </form>
+</div>
+
+<div class="row g-4 mb-4">
+    <div class="col-12 col-xl-6">
+        <div class="tawafar-card p-4 h-100">
+            <div class="d-flex justify-content-between align-items-start gap-2 mb-2">
+                <div>
+                    <div class="small text-uppercase fw-semibold text-muted">Pharmacy Reliability Score</div>
+                    <div class="display-6 fw-bold text-teal">@Model.Reliability.ReliabilityScore.ToString("0.0")%</div>
+                </div>
+                @if (Model.Reliability.IsNewPharmacy)
+                {
+                    <span class="badge rounded-pill bg-teal-subtle text-teal px-3 py-2">
+                        New Pharmacy (Neutral 65% &bull; @Model.Reliability.ValidInteractionCount/10 interactions)
+                    </span>
+                }
+                else
+                {
+                    <span class="badge rounded-pill bg-light text-dark border px-3 py-2">
+                        @Model.Reliability.ValidInteractionCount interactions
+                    </span>
+                }
+            </div>
+
+            @{
+                var reliabilityBarClass = Model.Reliability.ReliabilityScore >= 75
+                    ? "bg-success"
+                    : Model.Reliability.ReliabilityScore >= 60
+                        ? "bg-warning"
+                        : "bg-danger";
+            }
+            <div class="progress mb-3" style="height: 10px;" role="progressbar"
+                 aria-valuenow="@Model.Reliability.ReliabilityScore" aria-valuemin="0" aria-valuemax="100">
+                <div class="progress-bar @reliabilityBarClass" style="width: @Model.Reliability.ReliabilityScore.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)%"></div>
+            </div>
+
+            <div class="row g-2 small">
+                <div class="col-6 col-sm-4">
+                    <div class="bg-light rounded-3 p-2">
+                        <div class="text-muted">Inventory Accuracy (40%)</div>
+                        <div class="fw-bold">@Model.Reliability.InventoryAccuracy.ToString("0.0")%</div>
+                    </div>
+                </div>
+                <div class="col-6 col-sm-4">
+                    <div class="bg-light rounded-3 p-2">
+                        <div class="text-muted">Fulfillment (25%)</div>
+                        <div class="fw-bold">@Model.Reliability.FulfillmentRate.ToString("0.0")%</div>
+                    </div>
+                </div>
+                <div class="col-6 col-sm-4">
+                    <div class="bg-light rounded-3 p-2">
+                        <div class="text-muted">Non-Cancellation (15%)</div>
+                        <div class="fw-bold">@Model.Reliability.NonCancellationRate.ToString("0.0")%</div>
+                    </div>
+                </div>
+                <div class="col-6 col-sm-6">
+                    <div class="bg-light rounded-3 p-2">
+                        <div class="text-muted">Update Activity (10%)</div>
+                        <div class="fw-bold">@Model.Reliability.UpdateActivityScore.ToString("0.0")%</div>
+                    </div>
+                </div>
+                <div class="col-12 col-sm-6">
+                    <div class="bg-light rounded-3 p-2">
+                        <div class="text-muted">Customer Ratings (10%)</div>
+                        <div class="fw-bold">@Model.Reliability.CustomerRatings.ToString("0.0")%</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-12 col-md-4 col-xl-2">
+        <div class="tawafar-card p-4 h-100 d-flex flex-column justify-content-between">
+            <div>
+                <div class="small text-uppercase fw-semibold text-muted mb-1">Inventory Accuracy</div>
+                <div class="h2 fw-bold mb-2">@Model.Reliability.InventoryAccuracy.ToString("0.0")%</div>
+                <div class="progress mb-2" style="height: 8px;">
+                    <div class="progress-bar bg-success"
+                         style="width: @Model.Reliability.InventoryAccuracy.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)%"></div>
+                </div>
+            </div>
+            <div class="small text-muted">Weighted 14-day crowd confirmation accuracy.</div>
+        </div>
+    </div>
+
+    <div class="col-12 col-md-4 col-xl-2">
+        <div class="tawafar-card p-4 h-100 d-flex flex-column justify-content-between">
+            <div>
+                <div class="small text-uppercase fw-semibold text-muted mb-1">Pending Reservations</div>
+                <div class="h2 fw-bold @(Model.PendingReservationsCount > 0 ? "text-danger" : "text-dark") mb-1">
+                    @Model.PendingReservationsCount
+                </div>
+                <div class="small text-muted mb-3">
+                    Confirmed awaiting pickup: <strong>@Model.ConfirmedReservationsCount</strong>
+                </div>
+            </div>
+            <a asp-controller="Pharmacy"
+               asp-action="Reservations"
+               asp-route-pharmacyId="@Model.Header.PharmacyId"
+               class="btn btn-outline-teal btn-sm rounded-pill w-100">
+                Manage Queue
+            </a>
+        </div>
+    </div>
+
+    <div class="col-12 col-md-4 col-xl-2">
+        <div class="tawafar-card p-4 h-100 d-flex flex-column justify-content-between">
+            <div>
+                <div class="small text-uppercase fw-semibold text-muted mb-1">Stale / Under Review</div>
+                <div class="h2 fw-bold @(Model.StaleOrUnderReviewCount > 0 ? "text-warning" : "text-success") mb-1">
+                    @Model.StaleOrUnderReviewCount
+                </div>
+                <div class="small text-muted mb-3">
+                    Open incidents: <strong>@Model.OpenIncidentsCount</strong>
+                </div>
+            </div>
+            <a asp-controller="Pharmacy"
+               asp-action="Inventory"
+               asp-route-pharmacyId="@Model.Header.PharmacyId"
+               class="btn btn-outline-teal btn-sm rounded-pill w-100">
+                View Inventory
+            </a>
+        </div>
+    </div>
+</div>
+
+<section class="tawafar-card p-4">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+        <div>
+            <h3 class="h5 fw-bold mb-1">
+                <i class="bi bi-exclamation-triangle text-warning me-2"></i>Alerts &amp; Stale Inventory Panel
+            </h3>
+            <p class="small text-muted mb-0">
+                Open or escalated inconsistency incidents and items older than 24 hours.
+            </p>
+        </div>
+        <span class="badge rounded-pill @(Model.Alerts.Count > 0 ? "bg-warning text-dark" : "bg-success") px-3 py-2">
+            @Model.Alerts.Count Active Alert(s)
+        </span>
+    </div>
+
+    @if (Model.Alerts.Count == 0)
+    {
+        <div class="bg-light rounded-4 p-4 text-center text-muted">
+            <i class="bi bi-check-circle-fill text-success fs-3 d-block mb-2"></i>
+            All stocked medicines are fresh (&le; 24h) and there are no open inconsistency incidents.
+        </div>
+    }
+    else
+    {
+        <div class="table-responsive">
+            <table class="table align-middle mb-0">
+                <thead class="table-light">
+                    <tr>
+                        <th>Medicine</th>
+                        <th>Alert Status</th>
+                        <th>Details</th>
+                        <th>Recorded (Egypt Time)</th>
+                        <th class="text-end">Action</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var alert in Model.Alerts)
+                    {
+                        <tr>
+                            <td>
+                                <div class="fw-semibold">@alert.MedicineNameEn <span class="text-muted small">@alert.Strength</span></div>
+                                <div class="small text-teal" dir="rtl" lang="ar">@alert.MedicineNameAr</div>
+                            </td>
+                            <td>
+                                <span class="badge rounded-pill @alert.SeverityBadgeClass">@alert.SeverityLabel</span>
+                            </td>
+                            <td class="small text-muted">@alert.Description</td>
+                            <td class="small text-nowrap">@alert.TimestampLocal.ToString("dd MMM yyyy, hh:mm tt")</td>
+                            <td class="text-end">
+                                @if (alert.CanConfirmNow)
+                                {
+                                    <form asp-controller="Pharmacy" asp-action="ConfirmInventory" method="post" asp-antiforgery="true" class="d-inline">
+                                        <input type="hidden" name="pharmacyId" value="@Model.Header.PharmacyId" />
+                                        <input type="hidden" name="inventoryRecordId" value="@alert.InventoryRecordId" />
+                                        <input type="hidden" name="returnAction" value="Index" />
+                                        <button type="submit" class="btn btn-teal btn-sm rounded-pill px-3">
+                                            <i class="bi bi-check2-circle me-1"></i>Confirm Now
+                                        </button>
+                                    </form>
+                                }
+                                else
+                                {
+                                    <a asp-controller="Pharmacy"
+                                       asp-action="Inventory"
+                                       asp-route-pharmacyId="@Model.Header.PharmacyId"
+                                       class="btn btn-outline-teal btn-sm rounded-pill px-3">
+                                        Update Stock
+                                    </a>
+                                }
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</section>

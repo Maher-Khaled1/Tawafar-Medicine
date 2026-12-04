@@ -25,6 +25,8 @@ builder.Services.AddScoped<IInventoryService, InventoryService>();
 builder.Services.AddScoped<ITrustService, TrustService>();
 builder.Services.AddScoped<IReservationService, ReservationService>();
 builder.Services.AddScoped<IMedicineSearchService, MedicineSearchService>();
+builder.Services.AddScoped<IPharmacyDashboardService, PharmacyDashboardService>();
+builder.Services.AddScoped<IAdminService, AdminService>();
 
 var app = builder.Build();
 

@@ -1,0 +1,220 @@
+@model PharmacyReservationsPageViewModel
+@{
+    ViewData["Title"] = "Reservations Queue";
+}
+
+<partial name="_PharmacyHeader" model="Model.Header" />
+
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
+    <div>
+        <h2 class="h5 fw-bold mb-1">Reservations Queue</h2>
+        <p class="small text-muted mb-0">
+            Pending and confirmed reservations are shown first. All timestamps are in Egypt local time.
+        </p>
+    </div>
+</div>
+
+@if (Model.Reservations.Count == 0)
+{
+    <div class="tawafar-card p-5 text-center">
+        <div class="display-6 text-teal mb-3">
+            <i class="bi bi-bookmark-check"></i>
+        </div>
+        <h3 class="h5 fw-bold mb-2">No reservations for this pharmacy yet</h3>
+        <p class="text-muted mb-0">
+            When patients reserve medicines at @Model.Header.PharmacyName, they will appear here for confirmation and pickup verification.
+        </p>
+    </div>
+}
+else
+{
+    <div class="tawafar-card p-3 p-md-4">
+        <div class="table-responsive">
+            <table class="table align-middle mb-0">
+                <thead class="table-light">
+                    <tr>
+                        <th>#</th>
+                        <th>Customer</th>
+                        <th>Medicine</th>
+                        <th class="text-center">Qty</th>
+                        <th>Status</th>
+                        <th>Expires (Egypt Time)</th>
+                        <th class="text-end">Actions</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var item in Model.Reservations)
+                    {
+                        var statusBadgeClass = item.Status switch
+                        {
+                            ReservationStatus.PendingConfirmation => "bg-warning text-dark",
+                            ReservationStatus.Confirmed => "bg-success",
+                            ReservationStatus.Fulfilled => "bg-primary",
+                            ReservationStatus.CancelledByUser => "bg-secondary",
+                            ReservationStatus.CancelledByPharmacy => "bg-danger",
+                            ReservationStatus.Expired => "bg-dark",
+                            _ => "bg-secondary"
+                        };
+
+                        <tr>
+                            <td class="fw-semibold text-muted">#@item.ReservationId</td>
+                            <td>
+                                <div class="fw-semibold">@item.CustomerName</div>
+                                <div class="small text-muted">@item.CustomerEmail</div>
+                            </td>
+                            <td>
+                                <div class="fw-semibold">@item.MedicineNameEn <span class="small text-muted">@item.Strength</span></div>
+                                <div class="small text-teal" dir="rtl" lang="ar">@item.MedicineNameAr</div>
+                                <div class="small text-muted">@item.DosageForm</div>
+                            </td>
+                            <td class="text-center">
+                                <span class="badge bg-light text-dark border rounded-pill px-2 py-1">
+                                    @item.Quantity
+                                </span>
+                            </td>
+                            <td>
+                                <span class="badge rounded-pill @statusBadgeClass px-3 py-2">@item.Status</span>
+                                @if (!string.IsNullOrWhiteSpace(item.CancelReason))
+                                {
+                                    <div class="small text-danger mt-1">Reason: @item.CancelReason</div>
+                                }
+                            </td>
+                            <td class="small">
+                                <div class="@(item.IsWindowExpired ? "text-danger fw-semibold" : "")">
+                                    @item.ExpiresAtLocal.ToString("dd MMM yyyy, hh:mm tt")
+                                </div>
+                                @if (item.IsWindowExpired)
+                                {
+                                    <span class="badge bg-danger-subtle text-danger">Window Elapsed</span>
+                                }
+                                <div class="text-muted">Created: @item.CreatedAtLocal.ToString("dd MMM, hh:mm tt")</div>
+                            </td>
+                            <td class="text-end">
+                                @if (item.Status == ReservationStatus.PendingConfirmation)
+                                {
+                                    <div class="d-inline-flex flex-wrap justify-content-end gap-2">
+                                        <form asp-controller="Pharmacy" asp-action="ConfirmReservation" method="post" asp-antiforgery="true" class="d-inline">
+                                            <input type="hidden" name="reservationId" value="@item.ReservationId" />
+                                            <input type="hidden" name="pharmacyId" value="@item.PharmacyId" />
+                                            <button type="submit" class="btn btn-teal btn-sm rounded-pill px-3">
+                                                <i class="bi bi-check2-circle me-1"></i>Confirm
+                                            </button>
+                                        </form>
+                                        <button type="button"
+                                                class="btn btn-outline-danger btn-sm rounded-pill px-3 js-cancel-reservation-btn"
+                                                data-bs-toggle="modal"
+                                                data-bs-target="#cancelReservationModal"
+                                                data-reservation-id="@item.ReservationId"
+                                                data-customer-name="@item.CustomerName"
+                                                data-medicine-name="@item.MedicineNameEn (@item.Strength)">
+                                            <i class="bi bi-x-circle me-1"></i>Cancel
+                                        </button>
+                                    </div>
+                                }
+                                else if (item.Status == ReservationStatus.Confirmed)
+                                {
+                                    <div class="d-inline-flex flex-wrap justify-content-end align-items-center gap-2">
+                                        <form asp-controller="Pharmacy" asp-action="FulfillReservation" method="post" asp-antiforgery="true"
+                                              class="d-inline-flex align-items-center gap-1">
+                                            <input type="hidden" name="ReservationId" value="@item.ReservationId" />
+                                            <input type="hidden" name="PharmacyId" value="@item.PharmacyId" />
+                                            <input type="text"
+                                                   name="PickupCode"
+                                                   class="form-control form-control-sm text-center fw-bold"
+                                                   style="width: 90px;"
+                                                   placeholder="4-digit"
+                                                   maxlength="4"
+                                                   pattern="\d{4}"
+                                                   inputmode="numeric"
+                                                   required
+                                                   aria-label="4-digit pickup code" />
+                                            <button type="submit" class="btn btn-primary btn-sm rounded-pill px-3">
+                                                <i class="bi bi-bag-check me-1"></i>Fulfill
+                                            </button>
+                                        </form>
+                                        <button type="button"
+                                                class="btn btn-outline-danger btn-sm rounded-pill px-3 js-cancel-reservation-btn"
+                                                data-bs-toggle="modal"
+                                                data-bs-target="#cancelReservationModal"
+                                                data-reservation-id="@item.ReservationId"
+                                                data-customer-name="@item.CustomerName"
+                                                data-medicine-name="@item.MedicineNameEn (@item.Strength)">
+                                            <i class="bi bi-x-circle me-1"></i>Cancel
+                                        </button>
+                                    </div>
+                                }
+                                else
+                                {
+                                    <span class="small text-muted">No actions</span>
+                                }
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+}
+
+<div class="modal fade" id="cancelReservationModal" tabindex="-1" aria-labelledby="cancelReservationModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 shadow">
+            <form asp-controller="Pharmacy" asp-action="CancelReservation" method="post" asp-antiforgery="true">
+                <input type="hidden" name="ReservationId" id="cancelReservationId" value="" />
+                <input type="hidden" name="PharmacyId" value="@Model.Header.PharmacyId" />
+                <div class="modal-header border-bottom">
+                    <h5 class="modal-title fw-bold text-danger" id="cancelReservationModalLabel">
+                        <i class="bi bi-x-circle me-2"></i>Cancel Reservation
+                    </h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body">
+                    <p class="small text-muted mb-3" id="cancelReservationSummary"></p>
+                    <div class="mb-2">
+                        <label for="cancelReasonInput" class="form-label fw-semibold">
+                            Cancellation Reason <span class="text-danger">*</span>
+                        </label>
+                        <textarea class="form-control"
+                                  id="cancelReasonInput"
+                                  name="CancelReason"
+                                  rows="3"
+                                  minlength="3"
+                                  maxlength="300"
+                                  placeholder="Explain why this reservation is being cancelled (e.g., damaged box, stock mismatch)..."
+                                  required></textarea>
+                        <div class="form-text">
+                            Reserved units will be restored to your inventory immediately.
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer border-top">
+                    <button type="button" class="btn btn-light rounded-pill px-3" data-bs-dismiss="modal">Keep Reservation</button>
+                    <button type="submit" class="btn btn-danger rounded-pill px-4 fw-semibold">
+                        Confirm Cancellation
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+    <script>
+        (function () {
+            const idInput = document.getElementById('cancelReservationId');
+            const summary = document.getElementById('cancelReservationSummary');
+            const reasonInput = document.getElementById('cancelReasonInput');
+
+            document.querySelectorAll('.js-cancel-reservation-btn').forEach(function (btn) {
+                btn.addEventListener('click', function () {
+                    const resId = btn.dataset.reservationId || '';
+                    const customer = btn.dataset.customerName || '';
+                    const med = btn.dataset.medicineName || '';
+                    idInput.value = resId;
+                    summary.textContent = 'Cancelling Reservation #' + resId + ' for ' + customer + ' (' + med + ').';
+                    reasonInput.value = '';
+                });
+            });
+        })();
+    </script>
+}

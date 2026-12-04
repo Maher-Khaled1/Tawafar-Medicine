@@ -94,15 +94,45 @@ public sealed class TrustService(
             return;
         }
 
+        var breakdown = await ComputeBreakdownAsync(pharmacyId, CancellationToken.None);
+
+        pharmacy.InventoryAccuracyScore = breakdown.InventoryAccuracy;
+        pharmacy.ValidInteractionCount = breakdown.ValidInteractionCount;
+        pharmacy.ReliabilityScore = breakdown.ReliabilityScore;
+
+        await _context.SaveChangesAsync();
+    }
+
+    public async Task<ReliabilityBreakdown?> GetReliabilityBreakdownAsync(
+        int pharmacyId,
+        CancellationToken cancellationToken = default)
+    {
+        var pharmacy = await _context.Pharmacies
+            .AsNoTracking()
+            .FirstOrDefaultAsync(p => p.Id == pharmacyId, cancellationToken);
+
+        if (pharmacy is null)
+        {
+            return null;
+        }
+
+        return await ComputeBreakdownAsync(pharmacyId, cancellationToken);
+    }
+
+    private async Task<ReliabilityBreakdown> ComputeBreakdownAsync(
+        int pharmacyId,
+        CancellationToken cancellationToken)
+    {
         var now = DateTime.UtcNow;
         var cutoff14Days = now.AddDays(-14);
 
         // Inventory Accuracy (40%): last 14 days, up to 30 most recent confirmations.
         var recentConfirmations = await _context.AvailabilityConfirmations
+            .AsNoTracking()
             .Where(c => c.PharmacyId == pharmacyId && c.CreatedAt >= cutoff14Days)
             .OrderByDescending(c => c.CreatedAt)
             .Take(30)
-            .ToListAsync();
+            .ToListAsync(cancellationToken);
 
         double inventoryAccuracy;
         if (recentConfirmations.Count < MinConfirmationsForAccuracy)
@@ -123,13 +153,14 @@ public sealed class TrustService(
 
         // Reservation Fulfillment (25%) & Non-Cancellation (15%): pharmacy-accountable terminal reservations.
         var reservationCounts = await _context.Reservations
+            .AsNoTracking()
             .Where(r => r.PharmacyId == pharmacyId
                      && (r.Status == ReservationStatus.Fulfilled
                          || r.Status == ReservationStatus.CancelledByPharmacy
                          || r.Status == ReservationStatus.Expired))
             .GroupBy(r => r.Status)
             .Select(g => new { Status = g.Key, Count = g.Count() })
-            .ToListAsync();
+            .ToListAsync(cancellationToken);
 
         var fulfilledCount = reservationCounts.FirstOrDefault(x => x.Status == ReservationStatus.Fulfilled)?.Count ?? 0;
         var cancelledByPharmacyCount = reservationCounts.FirstOrDefault(x => x.Status == ReservationStatus.CancelledByPharmacy)?.Count ?? 0;
@@ -146,11 +177,12 @@ public sealed class TrustService(
 
         // Update Activity (10%): 100 if updated/verified within 24h, 50 within 72h, else 0.
         var latestInventoryActivity = await _context.InventoryRecords
+            .AsNoTracking()
             .Where(i => i.PharmacyId == pharmacyId)
             .Select(i => i.LastVerified.HasValue && i.LastVerified.Value > i.LastUpdated
                 ? (DateTime?)i.LastVerified.Value
                 : (DateTime?)i.LastUpdated)
-            .MaxAsync();
+            .MaxAsync(cancellationToken);
 
         double updateActivityScore = 0.0;
         if (latestInventoryActivity.HasValue)
@@ -168,15 +200,20 @@ public sealed class TrustService(
 
         // Total valid interactions: all confirmations + accountable reservations.
         var totalConfirmationsCount = await _context.AvailabilityConfirmations
-            .CountAsync(c => c.PharmacyId == pharmacyId);
+            .AsNoTracking()
+            .CountAsync(c => c.PharmacyId == pharmacyId, cancellationToken);
         var validInteractionCount = totalConfirmationsCount + accountableTotal;
+        var isNewPharmacy = validInteractionCount < MinInteractionsForCustomReliability;
 
-        pharmacy.InventoryAccuracyScore = Math.Round(Math.Clamp(inventoryAccuracy, 0.0, 100.0), 2);
-        pharmacy.ValidInteractionCount = validInteractionCount;
+        var roundedAccuracy = Math.Round(Math.Clamp(inventoryAccuracy, 0.0, 100.0), 2);
+        var roundedFulfillment = Math.Round(Math.Clamp(fulfillmentRate, 0.0, 100.0), 2);
+        var roundedNonCancellation = Math.Round(Math.Clamp(nonCancellationRate, 0.0, 100.0), 2);
+        var roundedUpdateActivity = Math.Round(Math.Clamp(updateActivityScore, 0.0, 100.0), 2);
 
-        if (validInteractionCount < MinInteractionsForCustomReliability)
+        double reliabilityScore;
+        if (isNewPharmacy)
         {
-            pharmacy.ReliabilityScore = NeutralScore;
+            reliabilityScore = NeutralScore;
         }
         else
         {
@@ -187,10 +224,18 @@ public sealed class TrustService(
                 (updateActivityScore * 0.10) +
                 (CustomerRatingsBaseline * 0.10);
 
-            pharmacy.ReliabilityScore = Math.Round(Math.Clamp(reliability, 0.0, 100.0), 2);
+            reliabilityScore = Math.Round(Math.Clamp(reliability, 0.0, 100.0), 2);
         }
 
-        await _context.SaveChangesAsync();
+        return new ReliabilityBreakdown(
+            reliabilityScore,
+            roundedAccuracy,
+            roundedFulfillment,
+            roundedNonCancellation,
+            roundedUpdateActivity,
+            CustomerRatingsBaseline,
+            validInteractionCount,
+            isNewPharmacy);
     }
 
     private async Task EvaluateInconsistencyAsync(

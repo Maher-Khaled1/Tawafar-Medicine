@@ -1,0 +1,235 @@
+@model AdminPharmaciesViewModel
+@{
+    ViewData["Title"] = "Pharmacy Verification Queue";
+}
+
+<partial name="_AdminHeader" model="Model.Header" />
+
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
+    <div class="d-flex flex-wrap gap-2">
+        <a asp-controller="Admin" asp-action="Pharmacies"
+           class="btn btn-sm rounded-pill px-3 @(Model.SelectedStatus == null ? "btn-teal" : "btn-outline-secondary")">
+            All (@Model.TotalCount)
+        </a>
+        <a asp-controller="Admin" asp-action="Pharmacies" asp-route-status="@VerificationStatus.PendingReview"
+           class="btn btn-sm rounded-pill px-3 @(Model.SelectedStatus == VerificationStatus.PendingReview ? "btn-teal" : "btn-outline-secondary")">
+            Pending Review (@Model.PendingCount)
+        </a>
+        <a asp-controller="Admin" asp-action="Pharmacies" asp-route-status="@VerificationStatus.Verified"
+           class="btn btn-sm rounded-pill px-3 @(Model.SelectedStatus == VerificationStatus.Verified ? "btn-teal" : "btn-outline-secondary")">
+            Verified (@Model.VerifiedCount)
+        </a>
+        <a asp-controller="Admin" asp-action="Pharmacies" asp-route-status="@VerificationStatus.Rejected"
+           class="btn btn-sm rounded-pill px-3 @(Model.SelectedStatus == VerificationStatus.Rejected ? "btn-teal" : "btn-outline-secondary")">
+            Rejected (@Model.RejectedCount)
+        </a>
+        <a asp-controller="Admin" asp-action="Pharmacies" asp-route-status="@VerificationStatus.Suspended"
+           class="btn btn-sm rounded-pill px-3 @(Model.SelectedStatus == VerificationStatus.Suspended ? "btn-teal" : "btn-outline-secondary")">
+            Suspended (@Model.SuspendedCount)
+        </a>
+    </div>
+</div>
+
+@if (Model.Pharmacies.Count == 0)
+{
+    <div class="tawafar-card p-5 text-center text-muted">
+        <i class="bi bi-hospital fs-2 d-block mb-2 text-teal"></i>
+        No pharmacies match the selected verification status filter.
+    </div>
+}
+else
+{
+    <div class="tawafar-card p-3 p-md-4">
+        <div class="table-responsive">
+            <table class="table align-middle mb-0">
+                <thead class="table-light">
+                    <tr>
+                        <th>Pharmacy &amp; Owner</th>
+                        <th>License &amp; Address</th>
+                        <th>Governorate / District</th>
+                        <th>Status</th>
+                        <th>Reliability</th>
+                        <th class="text-end">Moderation</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var item in Model.Pharmacies)
+                    {
+                        var statusBadgeClass = item.VerificationStatus switch
+                        {
+                            VerificationStatus.Verified => "bg-success",
+                            VerificationStatus.PendingReview => "bg-warning text-dark",
+                            VerificationStatus.Rejected => "bg-danger",
+                            VerificationStatus.Suspended => "bg-dark",
+                            _ => "bg-secondary"
+                        };
+                        var reliabilityClass = item.ReliabilityScore >= 75
+                            ? "bg-success"
+                            : item.ReliabilityScore >= 60
+                                ? "bg-warning"
+                                : "bg-danger";
+
+                        <tr>
+                            <td>
+                                <div class="fw-semibold">@item.Name</div>
+                                <div class="small text-muted">
+                                    <i class="bi bi-person me-1"></i>@item.OwnerName (@item.OwnerEmail)
+                                </div>
+                                <div class="small text-muted">
+                                    <i class="bi bi-telephone me-1"></i>@item.Phone
+                                </div>
+                            </td>
+                            <td class="small">
+                                <div class="fw-semibold text-dark">@item.LicenseNumber</div>
+                                <div class="text-muted">@item.Address</div>
+                                <div class="text-muted">Registered: @item.CreatedAtLocal.ToString("dd MMM yyyy")</div>
+                            </td>
+                            <td class="small">
+                                <div class="fw-semibold">@item.Governorate</div>
+                                <div class="text-muted">@item.District</div>
+                            </td>
+                            <td>
+                                <span class="badge rounded-pill @statusBadgeClass px-3 py-2">@item.VerificationStatus</span>
+                            </td>
+                            <td style="min-width: 140px;">
+                                <div class="d-flex justify-content-between small fw-semibold mb-1">
+                                    <span>@item.ReliabilityScore.ToString("0.0")%</span>
+                                    <span class="text-muted">@item.ValidInteractionCount int.</span>
+                                </div>
+                                <div class="progress" style="height: 7px;">
+                                    <div class="progress-bar @reliabilityClass"
+                                         style="width: @item.ReliabilityScore.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)%"></div>
+                                </div>
+                            </td>
+                            <td class="text-end text-nowrap">
+                                @if (item.VerificationStatus == VerificationStatus.PendingReview)
+                                {
+                                    <button type="button"
+                                            class="btn btn-teal btn-sm rounded-pill px-3 js-pharmacy-action-btn"
+                                            data-bs-toggle="modal"
+                                            data-bs-target="#pharmacyStatusModal"
+                                            data-pharmacy-id="@item.Id"
+                                            data-pharmacy-name="@item.Name"
+                                            data-target-status="@((int)VerificationStatus.Verified)"
+                                            data-action-label="Approve Pharmacy"
+                                            data-btn-class="btn-teal">
+                                        <i class="bi bi-check-circle me-1"></i>Approve
+                                    </button>
+                                    <button type="button"
+                                            class="btn btn-outline-danger btn-sm rounded-pill px-3 ms-1 js-pharmacy-action-btn"
+                                            data-bs-toggle="modal"
+                                            data-bs-target="#pharmacyStatusModal"
+                                            data-pharmacy-id="@item.Id"
+                                            data-pharmacy-name="@item.Name"
+                                            data-target-status="@((int)VerificationStatus.Rejected)"
+                                            data-action-label="Reject Pharmacy"
+                                            data-btn-class="btn-danger">
+                                        <i class="bi bi-x-circle me-1"></i>Reject
+                                    </button>
+                                }
+                                else if (item.VerificationStatus == VerificationStatus.Verified)
+                                {
+                                    <button type="button"
+                                            class="btn btn-outline-danger btn-sm rounded-pill px-3 js-pharmacy-action-btn"
+                                            data-bs-toggle="modal"
+                                            data-bs-target="#pharmacyStatusModal"
+                                            data-pharmacy-id="@item.Id"
+                                            data-pharmacy-name="@item.Name"
+                                            data-target-status="@((int)VerificationStatus.Suspended)"
+                                            data-action-label="Suspend Pharmacy"
+                                            data-btn-class="btn-danger">
+                                        <i class="bi bi-pause-circle me-1"></i>Suspend
+                                    </button>
+                                }
+                                else
+                                {
+                                    <button type="button"
+                                            class="btn btn-outline-teal btn-sm rounded-pill px-3 js-pharmacy-action-btn"
+                                            data-bs-toggle="modal"
+                                            data-bs-target="#pharmacyStatusModal"
+                                            data-pharmacy-id="@item.Id"
+                                            data-pharmacy-name="@item.Name"
+                                            data-target-status="@((int)VerificationStatus.Verified)"
+                                            data-action-label="Reactivate Pharmacy"
+                                            data-btn-class="btn-teal">
+                                        <i class="bi bi-arrow-clockwise me-1"></i>Reactivate
+                                    </button>
+                                }
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+}
+
+<div class="modal fade" id="pharmacyStatusModal" tabindex="-1" aria-labelledby="pharmacyStatusModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 shadow">
+            <form asp-controller="Admin" asp-action="UpdatePharmacyStatus" method="post" asp-antiforgery="true">
+                <input type="hidden" name="PharmacyId" id="modalPharmacyId" value="" />
+                <input type="hidden" name="TargetStatus" id="modalTargetStatus" value="" />
+                <input type="hidden" name="ReturnFilter" value="@Model.SelectedStatus" />
+
+                <div class="modal-header border-bottom">
+                    <h5 class="modal-title fw-bold" id="pharmacyStatusModalLabel">Update Pharmacy Status</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body">
+                    <p class="small text-muted mb-3" id="modalPharmacySummary"></p>
+                    <div class="mb-2">
+                        <label for="pharmacyReasonInput" class="form-label fw-semibold">
+                            Mandatory Reason Note <span class="text-danger">*</span>
+                        </label>
+                        <textarea class="form-control"
+                                  id="pharmacyReasonInput"
+                                  name="Reason"
+                                  rows="3"
+                                  minlength="3"
+                                  maxlength="500"
+                                  placeholder="Document the verification, rejection, suspension, or reactivation rationale..."
+                                  required></textarea>
+                        <div class="form-text">This action and reason note will be permanently recorded in AuditLogs.</div>
+                    </div>
+                </div>
+                <div class="modal-footer border-top">
+                    <button type="button" class="btn btn-light rounded-pill px-3" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-teal rounded-pill px-4 fw-semibold" id="modalPharmacySubmitBtn">
+                        Confirm Action
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+    <script>
+        (function () {
+            const title = document.getElementById('pharmacyStatusModalLabel');
+            const summary = document.getElementById('modalPharmacySummary');
+            const idInput = document.getElementById('modalPharmacyId');
+            const statusInput = document.getElementById('modalTargetStatus');
+            const reasonInput = document.getElementById('pharmacyReasonInput');
+            const submitBtn = document.getElementById('modalPharmacySubmitBtn');
+
+            document.querySelectorAll('.js-pharmacy-action-btn').forEach(function (btn) {
+                btn.addEventListener('click', function () {
+                    const label = btn.dataset.actionLabel || 'Update Status';
+                    const pharmacyName = btn.dataset.pharmacyName || 'Pharmacy';
+                    const btnClass = btn.dataset.btnClass || 'btn-teal';
+
+                    title.textContent = label;
+                    summary.textContent = 'Target pharmacy: ' + pharmacyName;
+                    idInput.value = btn.dataset.pharmacyId || '';
+                    statusInput.value = btn.dataset.targetStatus || '';
+                    reasonInput.value = '';
+
+                    submitBtn.className = 'btn rounded-pill px-4 fw-semibold ' + btnClass;
+                    submitBtn.textContent = label;
+                });
+            });
+        })();
+    </script>
+}
