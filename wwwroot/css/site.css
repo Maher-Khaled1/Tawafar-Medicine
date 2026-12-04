@@ -138,3 +138,25 @@ body.tawafar-body {
   width: 100%;
   line-height: normal;
 }
+
+.tawafar-map-container {
+  height: 520px;
+  width: 100%;
+  border-radius: 1rem;
+  border: 1px solid var(--tawafar-border);
+  z-index: 1;
+}
+
+.tawafar-map-dot {
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  vertical-align: middle;
+}
+
+.tawafar-map-dot-available { background-color: #16a34a; }
+.tawafar-map-dot-lowstock { background-color: #f97316; }
+.tawafar-map-dot-outofstock { background-color: #dc2626; }
+.tawafar-map-dot-unknown { background-color: #64748b; }
+.tawafar-map-dot-area { background-color: #0d9488; }

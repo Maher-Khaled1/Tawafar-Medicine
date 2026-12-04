@@ -84,7 +84,7 @@ else
                             </td>
                             <td class="small">@item.CategoryNameEn</td>
                             <td>
-                                <span class="badge rounded-pill @rxBadgeClass">@item.PrescriptionType</span>
+                                <span class="badge rounded-pill @rxBadgeClass">@item.PrescriptionType.ToDisplayName()</span>
                             </td>
                             <td>
                                 @if (item.IsActive)
@@ -179,7 +179,7 @@ else
                             <select class="form-select" id="medRxType" name="PrescriptionType" required>
                                 @foreach (PrescriptionType rx in Enum.GetValues<PrescriptionType>())
                                 {
-                                    <option value="@((int)rx)">@rx</option>
+                                    <option value="@((int)rx)">@rx.ToDisplayName()</option>
                                 }
                             </select>
                         </div>

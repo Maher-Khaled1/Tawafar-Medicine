@@ -32,4 +32,6 @@ public interface IReservationService
         string actorEmail,
         bool cancelledByPharmacy,
         string? reason);
+
+    Task<int> ExpireOverdueReservationsAsync(CancellationToken cancellationToken = default);
 }

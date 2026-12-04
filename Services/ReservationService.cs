@@ -52,6 +52,14 @@ public sealed class ReservationService(
             return ServiceResult<Reservation>.Failure("Only verified pharmacies accept reservations.");
         }
 
+        var currentEgyptTime = EgyptTimeHelper.GetEgyptLocalTimeOfDay();
+        if (!EgyptTimeHelper.IsOpenNow(pharmacy.OpeningTime, pharmacy.ClosingTime, currentEgyptTime))
+        {
+            var hours = EgyptTimeHelper.FormatHoursRange(pharmacy.OpeningTime, pharmacy.ClosingTime);
+            return ServiceResult<Reservation>.Failure(
+                $"{pharmacy.Name} is currently closed ({hours} Egypt time). Reservations are only accepted while open.");
+        }
+
         var medicine = await _context.Medicines.FirstOrDefaultAsync(m => m.Id == medicineId);
         if (medicine is null || !medicine.IsActive)
         {
@@ -62,6 +70,8 @@ public sealed class ReservationService(
         {
             return ServiceResult<Reservation>.Failure("Controlled medicines cannot be reserved.");
         }
+
+        await ExpireOverdueReservationsAsync();
 
         var activeReservationsCount = await _context.Reservations
             .CountAsync(r => r.UserId == userId
@@ -314,5 +324,84 @@ public sealed class ReservationService(
         await _trustService.RecalculatePharmacyScoresAsync(reservation.PharmacyId);
 
         return ServiceResult<Reservation>.Success(reservation);
+    }
+
+    public async Task<int> ExpireOverdueReservationsAsync(CancellationToken cancellationToken = default)
+    {
+        var now = DateTime.UtcNow;
+
+        var overdueItems = await _context.Reservations
+            .AsNoTracking()
+            .Where(r => (r.Status == ReservationStatus.PendingConfirmation
+                         || r.Status == ReservationStatus.Confirmed)
+                        && r.ExpiresAt <= now)
+            .Select(r => new { r.Id, r.PharmacyId, r.MedicineId, r.Quantity, r.Status })
+            .ToListAsync(cancellationToken);
+
+        if (overdueItems.Count == 0)
+        {
+            return 0;
+        }
+
+        await using var transaction = await _context.Database.BeginTransactionAsync(cancellationToken);
+
+        var expiredCount = 0;
+        var affectedPharmacyIds = new HashSet<int>();
+
+        foreach (var item in overdueItems)
+        {
+            var updatedRows = await _context.Reservations
+                .Where(r => r.Id == item.Id
+                         && (r.Status == ReservationStatus.PendingConfirmation
+                             || r.Status == ReservationStatus.Confirmed)
+                         && r.ExpiresAt <= now)
+                .ExecuteUpdateAsync(setters => setters
+                    .SetProperty(r => r.Status, ReservationStatus.Expired), cancellationToken);
+
+            if (updatedRows == 0)
+            {
+                continue;
+            }
+
+            expiredCount++;
+            affectedPharmacyIds.Add(item.PharmacyId);
+
+            await _context.InventoryRecords
+                .Where(i => i.PharmacyId == item.PharmacyId && i.MedicineId == item.MedicineId)
+                .ExecuteUpdateAsync(setters => setters
+                    .SetProperty(i => i.Quantity, i => i.Quantity + item.Quantity), cancellationToken);
+
+            var inventoryRecord = await _context.InventoryRecords
+                .FirstOrDefaultAsync(i => i.PharmacyId == item.PharmacyId && i.MedicineId == item.MedicineId, cancellationToken);
+
+            if (inventoryRecord is not null)
+            {
+                await _context.Entry(inventoryRecord).ReloadAsync(cancellationToken);
+                if (!inventoryRecord.IsUnderReview)
+                {
+                    inventoryRecord.Status = _inventoryService.DeriveStatus(
+                        inventoryRecord.Quantity,
+                        inventoryRecord.LowStockThreshold);
+                }
+            }
+
+            await _auditService.LogAsync(
+                actorUserId: null,
+                actorEmail: "System",
+                action: "ReservationExpired",
+                targetEntity: "Reservation",
+                targetId: item.Id.ToString(),
+                details: $"Auto-expired overdue reservation #{item.Id} (was {item.Status}) for Pharmacy #{item.PharmacyId}, Medicine #{item.MedicineId}. Restored {item.Quantity} unit(s) to inventory.");
+        }
+
+        await _context.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+
+        foreach (var pharmacyId in affectedPharmacyIds)
+        {
+            await _trustService.RecalculatePharmacyScoresAsync(pharmacyId);
+        }
+
+        return expiredCount;
     }
 }

@@ -31,6 +31,8 @@ public class PharmacyController(
             return Challenge();
         }
 
+        await _reservationService.ExpireOverdueReservationsAsync(cancellationToken);
+
         var result = await _dashboardService.GetOverviewAsync(userId, pharmacyId, cancellationToken);
         if (result.Status != PharmacyScopeStatus.Success)
         {
@@ -71,6 +73,8 @@ public class PharmacyController(
         {
             return Challenge();
         }
+
+        await _reservationService.ExpireOverdueReservationsAsync(cancellationToken);
 
         var result = await _dashboardService.GetReservationsAsync(userId, pharmacyId, cancellationToken);
         if (result.Status == PharmacyScopeStatus.NoPharmacyOwned)

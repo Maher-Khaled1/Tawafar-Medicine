@@ -1,9 +1,64 @@
-﻿@model MedicineSearchPageViewModel
+﻿@using System.Text.Json
+@model MedicineSearchPageViewModel
 @{
     ViewData["Title"] = "Medicine Search & Discovery";
     var isAuthenticated = User.Identity?.IsAuthenticated == true;
     var currentUrl = $"{Context.Request.Path}{Context.Request.QueryString}";
     var loginUrl = Url.Page("/Account/Login", new { area = "Identity", returnUrl = currentUrl });
+
+    var mapResultsPayload = Model.Results.Select(item =>
+    {
+        var statusBadgeClass = item.EffectiveStatus switch
+        {
+            AvailabilityStatus.Available => "bg-success",
+            AvailabilityStatus.LowStock => "badge-low-stock",
+            AvailabilityStatus.OutOfStock => "bg-danger",
+            _ => "bg-secondary"
+        };
+
+        var disabledReason = item.IsControlled
+            ? "Controlled medicines cannot be reserved online."
+            : !item.IsOpenNow
+                ? $"Pharmacy is closed right now ({item.OpeningHoursText} Egypt time)."
+                : "Reservations are only enabled for Available or Low Stock items.";
+
+        return new
+        {
+            pharmacyId = item.PharmacyId,
+            pharmacyName = item.PharmacyName,
+            lat = item.PharmacyLatitude,
+            lng = item.PharmacyLongitude,
+            isOpenNow = item.IsOpenNow,
+            openingHoursText = item.OpeningHoursText,
+            medicineId = item.MedicineId,
+            medicineNameEn = item.MedicineNameEn,
+            strength = item.Strength,
+            status = item.EffectiveStatus.ToString(),
+            statusLabel = item.EffectiveStatus.ToDisplayName(),
+            statusBadgeClass,
+            freshnessText = item.FreshnessText,
+            distanceKm = item.DistanceKm,
+            reliabilityScore = item.ReliabilityScore,
+            isNewPharmacy = item.IsNewPharmacy,
+            canReserve = item.CanReserve,
+            disabledReason
+        };
+    }).ToList();
+
+    var mapDataJson = JsonSerializer.Serialize(new
+    {
+        centerLat = Model.MapCenterLatitude,
+        centerLng = Model.MapCenterLongitude,
+        areaLabel = Model.ActiveLocationLabel,
+        items = mapResultsPayload
+    });
+}
+
+@section Styles {
+    <link rel="stylesheet"
+          href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+          integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
+          crossorigin="" />
 }
 
 <section class="tawafar-hero p-4 p-md-5 mb-4">
@@ -120,17 +175,28 @@
     </form>
 </section>
 
-<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3">
     <div>
         <h2 class="h5 fw-bold mb-0">
             Ranked Pharmacy Availability
             <span class="badge rounded-pill bg-teal-subtle text-teal ms-2">@Model.TotalMatches</span>
         </h2>
+        <div class="small text-muted mt-1">
+            <i class="bi bi-sliders me-1 text-teal"></i>
+            Smart Rank: Distance 35% • Reliability 30% • Freshness 20% • Stock 15%
+        </div>
     </div>
-    <div class="small text-muted">
-        <i class="bi bi-sliders me-1 text-teal"></i>
-        Smart Rank: Distance 35% • Reliability 30% • Freshness 20% • Stock 15%
-    </div>
+    @if (Model.Results.Count > 0)
+    {
+        <div class="btn-group shadow-sm" role="group" aria-label="Search results view mode">
+            <button type="button" class="btn btn-teal btn-sm px-3 fw-semibold" id="listViewToggleBtn">
+                <i class="bi bi-list-ul me-1"></i>List View
+            </button>
+            <button type="button" class="btn btn-outline-teal btn-sm px-3 fw-semibold" id="mapViewToggleBtn">
+                <i class="bi bi-map me-1"></i>Map View
+            </button>
+        </div>
+    }
 </div>
 
 @if (Model.Results.Count == 0)
@@ -150,6 +216,25 @@
 }
 else
 {
+    <div id="mapViewSection" class="d-none mb-4">
+        <div class="tawafar-card p-3">
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                <div class="small fw-semibold text-secondary">
+                    <i class="bi bi-geo-alt-fill text-teal me-1"></i>
+                    Interactive Availability Map &mdash; Centered on @Model.ActiveLocationLabel
+                </div>
+                <div class="d-flex flex-wrap align-items-center gap-3 small">
+                    <span><span class="tawafar-map-dot tawafar-map-dot-available me-1"></span>Available</span>
+                    <span><span class="tawafar-map-dot tawafar-map-dot-lowstock me-1"></span>Low Stock</span>
+                    <span><span class="tawafar-map-dot tawafar-map-dot-outofstock me-1"></span>Out of Stock</span>
+                    <span><span class="tawafar-map-dot tawafar-map-dot-unknown me-1"></span>Unknown</span>
+                </div>
+            </div>
+            <div id="availabilityMap" class="tawafar-map-container"></div>
+        </div>
+    </div>
+
+    <div id="listViewSection">
     <div class="row g-4">
         @foreach (var item in Model.Results)
         {
@@ -286,15 +371,36 @@ else
                         <div class="d-flex flex-wrap gap-2">
                             @if (item.IsControlled)
                             {
-                                <button type="button" class="btn btn-outline-secondary btn-sm rounded-pill px-3" disabled>
-                                    <i class="bi bi-lock-fill me-1"></i>Reserve
-                                </button>
+                                <span class="d-inline-block"
+                                      tabindex="0"
+                                      data-bs-toggle="tooltip"
+                                      title="Controlled medicines cannot be reserved online per regulatory guidelines.">
+                                    <button type="button" class="btn btn-outline-secondary btn-sm rounded-pill px-3" disabled style="pointer-events: none;">
+                                        <i class="bi bi-lock-fill me-1"></i>Reserve
+                                    </button>
+                                </span>
+                            }
+                            else if (!item.IsOpenNow)
+                            {
+                                <span class="d-inline-block"
+                                      tabindex="0"
+                                      data-bs-toggle="tooltip"
+                                      title="Pharmacy is currently closed in Egypt local time (@item.OpeningHoursText). Reservations open during operating hours.">
+                                    <button type="button" class="btn btn-outline-secondary btn-sm rounded-pill px-3" disabled style="pointer-events: none;">
+                                        <i class="bi bi-door-closed me-1"></i>Reserve
+                                    </button>
+                                </span>
                             }
                             else if (!item.CanReserve)
                             {
-                                <button type="button" class="btn btn-outline-secondary btn-sm rounded-pill px-3" disabled>
-                                    <i class="bi bi-bookmark-x me-1"></i>Reserve
-                                </button>
+                                <span class="d-inline-block"
+                                      tabindex="0"
+                                      data-bs-toggle="tooltip"
+                                      title="Reservations are only enabled for Available or Low Stock items.">
+                                    <button type="button" class="btn btn-outline-secondary btn-sm rounded-pill px-3" disabled style="pointer-events: none;">
+                                        <i class="bi bi-bookmark-x me-1"></i>Reserve
+                                    </button>
+                                </span>
                             }
                             else
                             {
@@ -330,6 +436,13 @@ else
                                 Controlled medicines cannot be reserved online per regulatory guidelines.
                             </div>
                         }
+                        else if (!item.IsOpenNow)
+                        {
+                            <div class="small text-danger mt-2">
+                                <i class="bi bi-door-closed me-1"></i>
+                                Pharmacy is currently closed (Egypt time). Reservations are accepted while open.
+                            </div>
+                        }
                         else if (!item.CanReserve)
                         {
                             <div class="small text-muted mt-2">
@@ -341,6 +454,7 @@ else
                 </article>
             </div>
         }
+    </div>
     </div>
 }
 
@@ -413,6 +527,10 @@ else
 <partial name="_AvailabilityConfirmationModal" />
 
 @section Scripts {
+    <script id="mapSearchData" type="application/json">@Html.Raw(mapDataJson)</script>
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+            integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
+            crossorigin=""></script>
     <script>
         (() => {
             document.querySelectorAll('[data-bs-toggle="tooltip"]').forEach((el) => {
@@ -475,15 +593,185 @@ else
                 useLocBtn.title = 'Geolocation is not supported by your browser';
             }
 
-            document.querySelectorAll('.js-open-reserve-modal').forEach((btn) => {
-                btn.addEventListener('click', () => {
-                    document.getElementById('reservePharmacyId').value = btn.dataset.pharmacyId || '';
-                    document.getElementById('reserveMedicineId').value = btn.dataset.medicineId || '';
-                    const subtitle = document.getElementById('reserveModalSubtitle');
-                    if (subtitle) {
-                        subtitle.textContent = `${btn.dataset.medicineName} at ${btn.dataset.pharmacyName}`;
-                    }
+            // Delegated handler supports both List View cards and dynamically rendered Leaflet popups.
+            document.addEventListener('click', (event) => {
+                const btn = event.target.closest('.js-open-reserve-modal');
+                if (!btn) {
+                    return;
+                }
+
+                document.getElementById('reservePharmacyId').value = btn.dataset.pharmacyId || '';
+                document.getElementById('reserveMedicineId').value = btn.dataset.medicineId || '';
+                const subtitle = document.getElementById('reserveModalSubtitle');
+                if (subtitle) {
+                    subtitle.textContent = `${btn.dataset.medicineName} at ${btn.dataset.pharmacyName}`;
+                }
+            });
+
+            const listBtn = document.getElementById('listViewToggleBtn');
+            const mapBtn = document.getElementById('mapViewToggleBtn');
+            const listSection = document.getElementById('listViewSection');
+            const mapSection = document.getElementById('mapViewSection');
+            const mapContainer = document.getElementById('availabilityMap');
+            const mapDataEl = document.getElementById('mapSearchData');
+
+            if (!listBtn || !mapBtn || !listSection || !mapSection || !mapContainer || !mapDataEl) {
+                return;
+            }
+
+            let leafletMap = null;
+
+            const escapeHtml = (value) => String(value ?? '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+
+            const getMarkerColor = (status) => {
+                switch (status) {
+                    case 'Available': return '#16a34a';
+                    case 'LowStock': return '#f97316';
+                    case 'OutOfStock': return '#dc2626';
+                    default: return '#64748b';
+                }
+            };
+
+            const initMapOnce = () => {
+                if (leafletMap || typeof L === 'undefined') {
+                    return;
+                }
+
+                const payload = JSON.parse(mapDataEl.textContent || '{}');
+                const centerLat = payload.centerLat || 30.0561;
+                const centerLng = payload.centerLng || 31.3301;
+                const items = Array.isArray(payload.items) ? payload.items : [];
+
+                leafletMap = L.map(mapContainer).setView([centerLat, centerLng], 12);
+
+                L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                    maxZoom: 19,
+                    attribution: '&copy; OpenStreetMap contributors'
+                }).addTo(leafletMap);
+
+                L.circleMarker([centerLat, centerLng], {
+                    radius: 7,
+                    color: '#0f766e',
+                    weight: 2,
+                    fillColor: '#0d9488',
+                    fillOpacity: 0.9
+                }).addTo(leafletMap).bindPopup(`<strong>Search Center</strong><br>${escapeHtml(payload.areaLabel)}`);
+
+                // Spread co-located results at the same pharmacy slightly so every marker is clickable.
+                const countsByPharmacy = new Map();
+                items.forEach((item) => {
+                    countsByPharmacy.set(item.pharmacyId, (countsByPharmacy.get(item.pharmacyId) || 0) + 1);
                 });
+
+                const indexByPharmacy = new Map();
+                const boundsPoints = [[centerLat, centerLng]];
+
+                items.forEach((item) => {
+                    const totalAtPharmacy = countsByPharmacy.get(item.pharmacyId) || 1;
+                    const idx = indexByPharmacy.get(item.pharmacyId) || 0;
+                    indexByPharmacy.set(item.pharmacyId, idx + 1);
+
+                    let lat = item.lat;
+                    let lng = item.lng;
+                    if (totalAtPharmacy > 1) {
+                        const angle = (2 * Math.PI * idx) / totalAtPharmacy;
+                        const radius = 0.00025;
+                        lat += radius * Math.cos(angle);
+                        lng += radius * Math.sin(angle);
+                    }
+
+                    boundsPoints.push([lat, lng]);
+
+                    const color = getMarkerColor(item.status);
+                    const reliabilityText = item.isNewPharmacy
+                        ? 'New Pharmacy (65%)'
+                        : `${Number(item.reliabilityScore).toFixed(1)}%`;
+
+                    const openBadge = item.isOpenNow
+                        ? '<span class="badge bg-success-subtle text-success-emphasis">Open Now</span>'
+                        : '<span class="badge bg-danger-subtle text-danger-emphasis">Closed</span>';
+
+                    const reserveControl = item.canReserve
+                        ? `<button type="button"
+                                   class="btn btn-teal btn-sm rounded-pill w-100 mt-2 js-open-reserve-modal"
+                                   data-bs-toggle="modal"
+                                   data-bs-target="#reserveModal"
+                                   data-pharmacy-id="${escapeHtml(item.pharmacyId)}"
+                                   data-medicine-id="${escapeHtml(item.medicineId)}"
+                                   data-medicine-name="${escapeHtml(item.medicineNameEn)} (${escapeHtml(item.strength)})"
+                                   data-pharmacy-name="${escapeHtml(item.pharmacyName)}">
+                               <i class="bi bi-bookmark-plus me-1"></i>Reserve
+                           </button>`
+                        : `<button type="button"
+                                   class="btn btn-outline-secondary btn-sm rounded-pill w-100 mt-2"
+                                   disabled
+                                   title="${escapeHtml(item.disabledReason)}">
+                               <i class="bi bi-bookmark-x me-1"></i>Reserve
+                           </button>
+                           <div class="small text-muted mt-1">${escapeHtml(item.disabledReason)}</div>`;
+
+                    const popupHtml = `
+                        <div style="min-width: 225px;">
+                            <div class="d-flex justify-content-between align-items-start gap-2 mb-1">
+                                <div class="fw-bold text-dark">${escapeHtml(item.pharmacyName)}</div>
+                                ${openBadge}
+                            </div>
+                            <div class="fw-semibold text-teal mb-2">
+                                ${escapeHtml(item.medicineNameEn)} <span class="text-muted fw-normal">${escapeHtml(item.strength)}</span>
+                            </div>
+                            <div class="d-flex flex-wrap align-items-center gap-1 mb-2">
+                                <span class="badge ${escapeHtml(item.statusBadgeClass)} rounded-pill">${escapeHtml(item.statusLabel)}</span>
+                                <span class="small text-muted">${escapeHtml(item.freshnessText)}</span>
+                            </div>
+                            <div class="small text-secondary mb-1">
+                                <i class="bi bi-geo-alt me-1"></i>${Number(item.distanceKm).toFixed(1)} km &bull;
+                                <i class="bi bi-award ms-1 me-1"></i>Reliability ${escapeHtml(reliabilityText)}
+                            </div>
+                            ${reserveControl}
+                        </div>`;
+
+                    L.circleMarker([lat, lng], {
+                        radius: 9,
+                        color: '#ffffff',
+                        weight: 2,
+                        fillColor: color,
+                        fillOpacity: 0.92
+                    }).addTo(leafletMap).bindPopup(popupHtml);
+                });
+
+                if (boundsPoints.length > 1) {
+                    leafletMap.fitBounds(boundsPoints, { padding: [36, 36], maxZoom: 14 });
+                }
+            };
+
+            listBtn.addEventListener('click', () => {
+                listSection.classList.remove('d-none');
+                mapSection.classList.add('d-none');
+                listBtn.classList.remove('btn-outline-teal');
+                listBtn.classList.add('btn-teal');
+                mapBtn.classList.remove('btn-teal');
+                mapBtn.classList.add('btn-outline-teal');
+            });
+
+            mapBtn.addEventListener('click', () => {
+                listSection.classList.add('d-none');
+                mapSection.classList.remove('d-none');
+                mapBtn.classList.remove('btn-outline-teal');
+                mapBtn.classList.add('btn-teal');
+                listBtn.classList.remove('btn-teal');
+                listBtn.classList.add('btn-outline-teal');
+
+                initMapOnce();
+                setTimeout(() => {
+                    if (leafletMap) {
+                        leafletMap.invalidateSize();
+                    }
+                }, 50);
             });
         })();
     </script>

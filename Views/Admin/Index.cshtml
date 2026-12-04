@@ -131,7 +131,7 @@
                             </td>
                             <td class="small">@item.District, @item.Governorate</td>
                             <td>
-                                <span class="badge rounded-pill @statusBadgeClass">@item.VerificationStatus</span>
+                                <span class="badge rounded-pill @statusBadgeClass">@item.VerificationStatus.ToDisplayName()</span>
                             </td>
                             <td class="@scoreClass">@item.ReliabilityScore.ToString("0.0")%</td>
                             <td>

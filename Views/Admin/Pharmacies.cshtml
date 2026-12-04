@@ -89,7 +89,7 @@ else
                                 <div class="text-muted">@item.District</div>
                             </td>
                             <td>
-                                <span class="badge rounded-pill @statusBadgeClass px-3 py-2">@item.VerificationStatus</span>
+                                <span class="badge rounded-pill @statusBadgeClass px-3 py-2">@item.VerificationStatus.ToDisplayName()</span>
                             </td>
                             <td style="min-width: 140px;">
                                 <div class="d-flex justify-content-between small fw-semibold mb-1">

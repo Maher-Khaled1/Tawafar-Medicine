@@ -96,7 +96,7 @@ else
                             <td class="text-center text-muted">@item.LowStockThreshold</td>
                             <td>
                                 <span class="badge rounded-pill @statusBadgeClass px-3 py-1">
-                                    @item.EffectiveStatus
+                                    @item.EffectiveStatus.ToDisplayName()
                                 </span>
                                 @if (item.IsUnderReview)
                                 {

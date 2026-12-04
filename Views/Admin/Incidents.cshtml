@@ -84,7 +84,7 @@ else
                                 }
                                 else if (item.InventoryStatus.HasValue)
                                 {
-                                    <span class="badge bg-light text-dark border">@item.InventoryStatus</span>
+                                    <span class="badge bg-light text-dark border">@item.InventoryStatus.Value.ToDisplayName()</span>
                                 }
                                 else
                                 {

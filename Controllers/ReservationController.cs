@@ -28,6 +28,8 @@ public class ReservationController(
             return Challenge();
         }
 
+        await _reservationService.ExpireOverdueReservationsAsync(cancellationToken);
+
         var utcNow = DateTime.UtcNow;
 
         var rows = await _context.Reservations

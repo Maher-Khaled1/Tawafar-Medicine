@@ -21,9 +21,11 @@ public static class EgyptTimeHelper
         return UtcToEgyptLocal(utcNow ?? DateTime.UtcNow).TimeOfDay;
     }
 
+    private static readonly TimeSpan EndOfDayThreshold = new(23, 59, 0);
+
     public static bool IsOpenNow(TimeSpan openingTime, TimeSpan closingTime, TimeSpan currentLocalTime)
     {
-        if (openingTime == closingTime)
+        if (IsAlwaysOpen(openingTime, closingTime))
         {
             return true;
         }
@@ -39,13 +41,17 @@ public static class EgyptTimeHelper
 
     public static string FormatHoursRange(TimeSpan openingTime, TimeSpan closingTime)
     {
-        if (openingTime == closingTime)
+        if (IsAlwaysOpen(openingTime, closingTime))
         {
-            return "Open 24 hours";
+            return "Open 24 hours (24/7)";
         }
 
         return $"{FormatTimeSpan(openingTime)} - {FormatTimeSpan(closingTime)}";
     }
+
+    private static bool IsAlwaysOpen(TimeSpan openingTime, TimeSpan closingTime) =>
+        openingTime == closingTime
+        || (openingTime == TimeSpan.Zero && closingTime >= EndOfDayThreshold);
 
     private static string FormatTimeSpan(TimeSpan time)
     {

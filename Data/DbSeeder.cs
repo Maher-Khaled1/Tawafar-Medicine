@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Tawafar_v1.Models;
+using Tawafar_v1.Services;
 
 namespace Tawafar_v1.Data;
 
@@ -18,6 +19,7 @@ public static class DbSeeder
         var context = serviceProvider.GetRequiredService<ApplicationDbContext>();
         var roleManager = serviceProvider.GetRequiredService<RoleManager<IdentityRole>>();
         var userManager = serviceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+        var trustService = serviceProvider.GetRequiredService<ITrustService>();
 
         await SeedRolesAsync(roleManager);
 
@@ -41,7 +43,7 @@ public static class DbSeeder
             credibilityWeight: 1.0,
             role: Roles.PharmacyOwner);
 
-        await EnsureUserAsync(
+        var demoUser1 = await EnsureUserAsync(
             userManager,
             email: "user@tawafar.eg",
             password: "User@123",
@@ -51,12 +53,41 @@ public static class DbSeeder
             credibilityWeight: 1.0,
             role: Roles.User);
 
+        var demoUser2 = await EnsureUserAsync(
+            userManager,
+            email: "demo.user2@tawafar.eg",
+            password: "User@123",
+            fullName: "Karim Nabil",
+            governorate: "Cairo",
+            district: "Nasr City",
+            credibilityWeight: 1.0,
+            role: Roles.User);
+
+        var demoUser3 = await EnsureUserAsync(
+            userManager,
+            email: "demo.user3@tawafar.eg",
+            password: "User@123",
+            fullName: "Mona Adel",
+            governorate: "Cairo",
+            district: "Heliopolis",
+            credibilityWeight: 1.0,
+            role: Roles.User);
+
         var categories = await SeedCategoriesAsync(context);
         var medicines = await SeedMedicinesAsync(context, categories);
         var pharmacies = await SeedPharmaciesAsync(context, pharmacyOwner.Id);
+        await EnsureDemo24x7PharmaciesAsync(context, pharmacies);
         await SeedInventoryAsync(context, pharmacies, medicines);
+        await SeedHistoricalTrustDataAsync(context, adminUser, pharmacies, medicines, demoUser1, demoUser2, demoUser3);
+        await EnsureTwoOfThreeDemoTriggerAsync(context, pharmacies, medicines, demoUser2, demoUser3);
 
-        if (!await context.AuditLogs.AnyAsync())
+        var allPharmacyIds = await context.Pharmacies.Select(p => p.Id).ToListAsync();
+        foreach (var pharmacyId in allPharmacyIds)
+        {
+            await trustService.RecalculatePharmacyScoresAsync(pharmacyId);
+        }
+
+        if (!await context.AuditLogs.AnyAsync(a => a.Action == "SystemSeedCompleted"))
         {
             context.AuditLogs.Add(new AuditLog
             {
@@ -381,14 +412,14 @@ public static class DbSeeder
                 Latitude = 30.0561,
                 Longitude = 31.3301,
                 Phone = "0222741100",
-                OpeningTime = new TimeSpan(9, 0, 0),
+                OpeningTime = new TimeSpan(0, 0, 0),
                 ClosingTime = new TimeSpan(23, 59, 0),
                 LicenseNumber = "EGY-CAI-1001",
                 VerificationStatus = VerificationStatus.Verified,
                 OwnerUserId = ownerUserId,
-                ReliabilityScore = 93.4,
-                InventoryAccuracyScore = 95.0,
-                ValidInteractionCount = 48,
+                ReliabilityScore = 65.0,
+                InventoryAccuracyScore = 65.0,
+                ValidInteractionCount = 0,
                 CreatedAt = now.AddDays(-90)
             },
             new Pharmacy
@@ -400,14 +431,14 @@ public static class DbSeeder
                 Latitude = 29.9602,
                 Longitude = 31.2569,
                 Phone = "0223582200",
-                OpeningTime = new TimeSpan(8, 0, 0),
-                ClosingTime = new TimeSpan(23, 0, 0),
+                OpeningTime = new TimeSpan(0, 0, 0),
+                ClosingTime = new TimeSpan(23, 59, 0),
                 LicenseNumber = "EGY-CAI-1002",
                 VerificationStatus = VerificationStatus.Verified,
                 OwnerUserId = ownerUserId,
-                ReliabilityScore = 85.2,
-                InventoryAccuracyScore = 88.0,
-                ValidInteractionCount = 31,
+                ReliabilityScore = 65.0,
+                InventoryAccuracyScore = 65.0,
+                ValidInteractionCount = 0,
                 CreatedAt = now.AddDays(-65)
             },
             new Pharmacy
@@ -595,5 +626,303 @@ public static class DbSeeder
         }
 
         await context.SaveChangesAsync();
+    }
+
+    private static async Task EnsureDemo24x7PharmaciesAsync(
+        ApplicationDbContext context,
+        Dictionary<string, Pharmacy> pharmacies)
+    {
+        var open24HoursStart = TimeSpan.Zero;
+        var open24HoursEnd = new TimeSpan(23, 59, 0);
+        string[] alwaysOpenLicenses = ["EGY-CAI-1001", "EGY-CAI-1002"];
+
+        var changed = false;
+        foreach (var license in alwaysOpenLicenses)
+        {
+            if (pharmacies.TryGetValue(license, out var pharmacy)
+                && (pharmacy.OpeningTime != open24HoursStart || pharmacy.ClosingTime != open24HoursEnd))
+            {
+                pharmacy.OpeningTime = open24HoursStart;
+                pharmacy.ClosingTime = open24HoursEnd;
+                changed = true;
+            }
+        }
+
+        if (changed)
+        {
+            await context.SaveChangesAsync();
+        }
+    }
+
+    private static async Task SeedHistoricalTrustDataAsync(
+        ApplicationDbContext context,
+        ApplicationUser adminUser,
+        Dictionary<string, Pharmacy> pharmacies,
+        Dictionary<string, Medicine> medicines,
+        ApplicationUser demoUser1,
+        ApplicationUser demoUser2,
+        ApplicationUser demoUser3)
+    {
+        var now = DateTime.UtcNow;
+
+        var seededLicenses = await context.AuditLogs
+            .AsNoTracking()
+            .Where(a => a.Action == "HistoricalTrustDataSeeded" && a.TargetEntity == "Pharmacy")
+            .Select(a => a.TargetId)
+            .ToListAsync();
+
+        var seededSet = seededLicenses.ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        void AddConfirmation(
+            Pharmacy pharmacy,
+            string medicineName,
+            ApplicationUser user,
+            ConfirmationResult result,
+            int daysAgo)
+        {
+            context.AvailabilityConfirmations.Add(new AvailabilityConfirmation
+            {
+                UserId = user.Id,
+                PharmacyId = pharmacy.Id,
+                MedicineId = medicines[medicineName].Id,
+                Result = result,
+                CredibilityWeight = user.CredibilityWeight > 0.0 ? user.CredibilityWeight : 1.0,
+                CreatedAt = now.AddDays(-daysAgo)
+            });
+        }
+
+        void AddReservation(
+            Pharmacy pharmacy,
+            string medicineName,
+            ApplicationUser user,
+            int quantity,
+            ReservationStatus status,
+            string? pickupCode,
+            string? cancelReason,
+            int daysAgo)
+        {
+            var createdAt = now.AddDays(-daysAgo);
+            context.Reservations.Add(new Reservation
+            {
+                UserId = user.Id,
+                PharmacyId = pharmacy.Id,
+                MedicineId = medicines[medicineName].Id,
+                Quantity = quantity,
+                Status = status,
+                PickupCode = pickupCode,
+                CancelReason = cancelReason,
+                CreatedAt = createdAt,
+                ExpiresAt = createdAt.AddHours(2)
+            });
+        }
+
+        void MarkSeeded(Pharmacy pharmacy, string summary)
+        {
+            context.AuditLogs.Add(new AuditLog
+            {
+                ActorUserId = adminUser.Id,
+                ActorEmail = adminUser.Email,
+                Action = "HistoricalTrustDataSeeded",
+                TargetEntity = "Pharmacy",
+                TargetId = pharmacy.LicenseNumber,
+                Details = summary,
+                CreatedAt = now
+            });
+        }
+
+        // 1. El-Masry Care Pharmacy (EGY-CAI-1001): 10 Available confirmations (3-11d ago, never on Augmentin) + 5 Fulfilled reservations.
+        //    Combined with the 2 recent OutOfStock confirmations on Augmentin => 17 interactions.
+        if (pharmacies.TryGetValue("EGY-CAI-1001", out var elMasry) && !seededSet.Contains(elMasry.LicenseNumber))
+        {
+            AddConfirmation(elMasry, "Panadol Extra", demoUser1, ConfirmationResult.Available, 3);
+            AddConfirmation(elMasry, "Panadol Extra", demoUser2, ConfirmationResult.Available, 5);
+            AddConfirmation(elMasry, "Panadol Extra", demoUser3, ConfirmationResult.Available, 8);
+            AddConfirmation(elMasry, "Concor", demoUser1, ConfirmationResult.Available, 4);
+            AddConfirmation(elMasry, "Concor", demoUser2, ConfirmationResult.Available, 7);
+            AddConfirmation(elMasry, "Concor", demoUser3, ConfirmationResult.Available, 10);
+            AddConfirmation(elMasry, "Controloc", demoUser1, ConfirmationResult.Available, 6);
+            AddConfirmation(elMasry, "Controloc", demoUser2, ConfirmationResult.Available, 9);
+            AddConfirmation(elMasry, "Controloc", demoUser3, ConfirmationResult.Available, 11);
+            AddConfirmation(elMasry, "Lantus SoloStar", demoUser2, ConfirmationResult.Available, 4);
+
+            AddReservation(elMasry, "Panadol Extra", demoUser1, 1, ReservationStatus.Fulfilled, "4101", null, 5);
+            AddReservation(elMasry, "Concor", demoUser2, 2, ReservationStatus.Fulfilled, "4102", null, 7);
+            AddReservation(elMasry, "Controloc", demoUser3, 1, ReservationStatus.Fulfilled, "4103", null, 9);
+            AddReservation(elMasry, "Panadol Extra", demoUser2, 2, ReservationStatus.Fulfilled, "4104", null, 11);
+            AddReservation(elMasry, "Lantus SoloStar", demoUser3, 1, ReservationStatus.Fulfilled, "4105", null, 12);
+
+            MarkSeeded(elMasry, "Seeded 10 historical confirmations and 5 fulfilled reservations for El-Masry Care Pharmacy.");
+        }
+
+        // 2. Maadi Nile Pharmacy (EGY-CAI-1002): 8 confirmations (7 Available, 1 OutOfStock) + 4 reservations (3 Fulfilled, 1 Expired) => 12 interactions.
+        if (pharmacies.TryGetValue("EGY-CAI-1002", out var maadi) && !seededSet.Contains(maadi.LicenseNumber))
+        {
+            AddConfirmation(maadi, "Panadol Extra", demoUser1, ConfirmationResult.Available, 3);
+            AddConfirmation(maadi, "Panadol Extra", demoUser2, ConfirmationResult.Available, 6);
+            AddConfirmation(maadi, "Glucophage", demoUser2, ConfirmationResult.Available, 4);
+            AddConfirmation(maadi, "Glucophage", demoUser3, ConfirmationResult.Available, 8);
+            AddConfirmation(maadi, "Lantus SoloStar", demoUser1, ConfirmationResult.Available, 5);
+            AddConfirmation(maadi, "Lantus SoloStar", demoUser3, ConfirmationResult.Available, 9);
+            AddConfirmation(maadi, "Cataflam", demoUser2, ConfirmationResult.Available, 7);
+            AddConfirmation(maadi, "Zithromax", demoUser3, ConfirmationResult.OutOfStock, 10);
+
+            AddReservation(maadi, "Panadol Extra", demoUser2, 1, ReservationStatus.Fulfilled, "5201", null, 4);
+            AddReservation(maadi, "Glucophage", demoUser3, 2, ReservationStatus.Fulfilled, "5202", null, 6);
+            AddReservation(maadi, "Lantus SoloStar", demoUser2, 1, ReservationStatus.Fulfilled, "5203", null, 9);
+            AddReservation(maadi, "Cataflam", demoUser3, 1, ReservationStatus.Expired, null, null, 11);
+
+            MarkSeeded(maadi, "Seeded 8 historical confirmations and 4 reservations for Maadi Nile Pharmacy.");
+        }
+
+        // 3. Heliopolis Central Pharmacy (EGY-CAI-1003): 7 confirmations (5 Available, 2 OutOfStock on distinct items) + 4 reservations (3 Fulfilled, 1 CancelledByPharmacy) => 11 interactions.
+        if (pharmacies.TryGetValue("EGY-CAI-1003", out var heliopolis) && !seededSet.Contains(heliopolis.LicenseNumber))
+        {
+            AddConfirmation(heliopolis, "Hibiotic", demoUser1, ConfirmationResult.Available, 4);
+            AddConfirmation(heliopolis, "Hibiotic", demoUser2, ConfirmationResult.Available, 8);
+            AddConfirmation(heliopolis, "Congestal", demoUser2, ConfirmationResult.Available, 5);
+            AddConfirmation(heliopolis, "Congestal", demoUser3, ConfirmationResult.Available, 9);
+            AddConfirmation(heliopolis, "Ventolin Evohaler", demoUser1, ConfirmationResult.Available, 6);
+            AddConfirmation(heliopolis, "Augmentin", demoUser3, ConfirmationResult.OutOfStock, 7);
+            AddConfirmation(heliopolis, "Telfast", demoUser2, ConfirmationResult.OutOfStock, 11);
+
+            AddReservation(heliopolis, "Hibiotic", demoUser2, 1, ReservationStatus.Fulfilled, "6301", null, 4);
+            AddReservation(heliopolis, "Congestal", demoUser3, 2, ReservationStatus.Fulfilled, "6302", null, 7);
+            AddReservation(heliopolis, "Ventolin Evohaler", demoUser2, 1, ReservationStatus.Fulfilled, "6303", null, 10);
+            AddReservation(heliopolis, "Augmentin", demoUser3, 1, ReservationStatus.CancelledByPharmacy, null, "Stock adjustment after inventory audit", 12);
+
+            MarkSeeded(heliopolis, "Seeded 7 historical confirmations and 4 reservations for Heliopolis Central Pharmacy.");
+        }
+
+        // 4. Shubra El-Kheima Al-Shifa Pharmacy (EGY-QLY-2001): 4 confirmations + 2 Fulfilled reservations => 6 interactions (< 10 New Pharmacy baseline).
+        if (pharmacies.TryGetValue("EGY-QLY-2001", out var shubra) && !seededSet.Contains(shubra.LicenseNumber))
+        {
+            AddConfirmation(shubra, "Panadol Extra", demoUser2, ConfirmationResult.Available, 4);
+            AddConfirmation(shubra, "Panadol Extra", demoUser3, ConfirmationResult.Available, 7);
+            AddConfirmation(shubra, "Zithromax", demoUser2, ConfirmationResult.Available, 5);
+            AddConfirmation(shubra, "Zithromax", demoUser3, ConfirmationResult.Available, 9);
+
+            AddReservation(shubra, "Panadol Extra", demoUser2, 1, ReservationStatus.Fulfilled, "7401", null, 5);
+            AddReservation(shubra, "Zithromax", demoUser3, 1, ReservationStatus.Fulfilled, "7402", null, 8);
+
+            MarkSeeded(shubra, "Seeded 4 historical confirmations and 2 fulfilled reservations for Shubra El-Kheima Al-Shifa Pharmacy.");
+        }
+
+        // 5. Banha University Pharmacy (EGY-QLY-2002): 7 confirmations (3 Available, 4 OutOfStock across distinct medicines/days) + 5 reservations (2 Fulfilled, 2 CancelledByPharmacy, 1 Expired) => 12 interactions (< 60% reliability).
+        if (pharmacies.TryGetValue("EGY-QLY-2002", out var banha) && !seededSet.Contains(banha.LicenseNumber))
+        {
+            AddConfirmation(banha, "Antinal", demoUser2, ConfirmationResult.Available, 4);
+            AddConfirmation(banha, "Antinal", demoUser3, ConfirmationResult.Available, 7);
+            AddConfirmation(banha, "Cataflam", demoUser2, ConfirmationResult.Available, 5);
+            AddConfirmation(banha, "Hibiotic", demoUser2, ConfirmationResult.OutOfStock, 6);
+            AddConfirmation(banha, "Telfast", demoUser3, ConfirmationResult.OutOfStock, 8);
+            AddConfirmation(banha, "Cataflam", demoUser3, ConfirmationResult.OutOfStock, 10);
+            AddConfirmation(banha, "Lantus SoloStar", demoUser2, ConfirmationResult.OutOfStock, 11);
+
+            AddReservation(banha, "Antinal", demoUser2, 2, ReservationStatus.Fulfilled, "8501", null, 4);
+            AddReservation(banha, "Cataflam", demoUser3, 1, ReservationStatus.Fulfilled, "8502", null, 6);
+            AddReservation(banha, "Hibiotic", demoUser2, 1, ReservationStatus.CancelledByPharmacy, null, "Supplier restock delay", 8);
+            AddReservation(banha, "Cataflam", demoUser3, 2, ReservationStatus.CancelledByPharmacy, null, "Shelf stock discrepancy", 10);
+            AddReservation(banha, "Antinal", demoUser2, 1, ReservationStatus.Expired, null, null, 12);
+
+            MarkSeeded(banha, "Seeded 7 historical confirmations and 5 reservations for Banha University Pharmacy.");
+        }
+
+        await context.SaveChangesAsync();
+    }
+
+    private static async Task EnsureTwoOfThreeDemoTriggerAsync(
+        ApplicationDbContext context,
+        Dictionary<string, Pharmacy> pharmacies,
+        Dictionary<string, Medicine> medicines,
+        ApplicationUser demoUser2,
+        ApplicationUser demoUser3)
+    {
+        if (!pharmacies.TryGetValue("EGY-CAI-1001", out var elMasry)
+            || !medicines.TryGetValue("Augmentin", out var augmentin))
+        {
+            return;
+        }
+
+        var inventoryRecord = await context.InventoryRecords
+            .FirstOrDefaultAsync(i => i.PharmacyId == elMasry.Id && i.MedicineId == augmentin.Id);
+
+        if (inventoryRecord is null || inventoryRecord.IsUnderReview)
+        {
+            return;
+        }
+
+        var now = DateTime.UtcNow;
+
+        // Keep the demo trigger item fresh and Available on startup if it aged past 24h while still stocked.
+        var latestTimestamp = inventoryRecord.LastVerified.HasValue && inventoryRecord.LastVerified.Value > inventoryRecord.LastUpdated
+            ? inventoryRecord.LastVerified.Value
+            : inventoryRecord.LastUpdated;
+
+        if (inventoryRecord.Quantity > inventoryRecord.LowStockThreshold
+            && (now - latestTimestamp) > TimeSpan.FromHours(24))
+        {
+            inventoryRecord.LastVerified = now.AddMinutes(-20);
+            inventoryRecord.Status = AvailabilityStatus.Available;
+            inventoryRecord.UnknownReason = null;
+        }
+
+        await EnsureRecentOutOfStockConfirmationAsync(context, demoUser2, elMasry.Id, augmentin.Id, now.AddMinutes(-50), now);
+        await EnsureRecentOutOfStockConfirmationAsync(context, demoUser3, elMasry.Id, augmentin.Id, now.AddMinutes(-35), now);
+
+        var hasActiveIncident = await context.InconsistencyIncidents
+            .AnyAsync(i => i.PharmacyId == elMasry.Id
+                        && i.MedicineId == augmentin.Id
+                        && (i.State == IncidentState.Open || i.State == IncidentState.Escalated));
+
+        if (!hasActiveIncident)
+        {
+            context.InconsistencyIncidents.Add(new InconsistencyIncident
+            {
+                PharmacyId = elMasry.Id,
+                MedicineId = augmentin.Id,
+                Level = 1,
+                State = IncidentState.Open,
+                ReportCount = 2,
+                CreatedAt = now.AddMinutes(-35)
+            });
+        }
+
+        await context.SaveChangesAsync();
+    }
+
+    private static async Task EnsureRecentOutOfStockConfirmationAsync(
+        ApplicationDbContext context,
+        ApplicationUser user,
+        int pharmacyId,
+        int medicineId,
+        DateTime targetCreatedAt,
+        DateTime now)
+    {
+        var existing = await context.AvailabilityConfirmations
+            .Where(c => c.UserId == user.Id
+                     && c.PharmacyId == pharmacyId
+                     && c.MedicineId == medicineId
+                     && c.Result == ConfirmationResult.OutOfStock)
+            .OrderByDescending(c => c.CreatedAt)
+            .FirstOrDefaultAsync();
+
+        if (existing is null)
+        {
+            context.AvailabilityConfirmations.Add(new AvailabilityConfirmation
+            {
+                UserId = user.Id,
+                PharmacyId = pharmacyId,
+                MedicineId = medicineId,
+                Result = ConfirmationResult.OutOfStock,
+                CredibilityWeight = user.CredibilityWeight > 0.0 ? user.CredibilityWeight : 1.0,
+                CreatedAt = targetCreatedAt
+            });
+            return;
+        }
+
+        if (existing.CreatedAt < now.AddHours(-4))
+        {
+            existing.CreatedAt = targetCreatedAt;
+        }
     }
 }

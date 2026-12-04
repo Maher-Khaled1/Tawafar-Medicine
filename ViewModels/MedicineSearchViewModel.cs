@@ -29,6 +29,8 @@ public sealed class MedicineSearchResultItemViewModel
     public string Governorate { get; init; } = string.Empty;
     public string Address { get; init; } = string.Empty;
     public string Phone { get; init; } = string.Empty;
+    public double PharmacyLatitude { get; init; }
+    public double PharmacyLongitude { get; init; }
     public bool IsOpenNow { get; init; }
     public string OpeningHoursText { get; init; } = string.Empty;
 
@@ -51,6 +53,7 @@ public sealed class MedicineSearchResultItemViewModel
 
     public bool CanReserve =>
         !IsControlled
+        && IsOpenNow
         && (EffectiveStatus == AvailabilityStatus.Available
             || EffectiveStatus == AvailabilityStatus.LowStock);
 }
@@ -64,6 +67,8 @@ public sealed class MedicineSearchPageViewModel
     public double? UserLatitude { get; init; }
     public double? UserLongitude { get; init; }
     public bool UsingDeviceLocation { get; init; }
+    public double MapCenterLatitude { get; init; }
+    public double MapCenterLongitude { get; init; }
     public string ActiveLocationLabel { get; init; } = string.Empty;
 
     public IReadOnlyList<CategoryOptionViewModel> Categories { get; init; } = [];

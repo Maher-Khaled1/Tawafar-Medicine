@@ -25,7 +25,7 @@
                     <i class="bi bi-hospital text-teal me-2"></i>@Model.PharmacyName
                 </h1>
                 <span class="badge rounded-pill @statusBadgeClass px-3 py-2">
-                    @Model.VerificationStatus
+                    @Model.VerificationStatus.ToDisplayName()
                 </span>
             </div>
             <div class="small text-muted d-flex flex-wrap gap-3">
@@ -46,7 +46,7 @@
                     @foreach (var item in Model.OwnedPharmacies)
                     {
                         <option value="@item.Id" selected="@(item.Id == Model.PharmacyId)">
-                            @item.Name (@item.District — @item.VerificationStatus)
+                            @item.Name (@item.District — @item.VerificationStatus.ToDisplayName())
                         </option>
                     }
                 </select>
