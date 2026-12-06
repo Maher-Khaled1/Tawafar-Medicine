@@ -59,53 +59,56 @@ public sealed class InventoryService(
         var now = DateTime.UtcNow;
         var derivedStatus = DeriveStatus(quantity, lowStockThreshold);
 
-        await using var transaction = await _context.Database.BeginTransactionAsync();
-
-        var record = await _context.InventoryRecords
-            .FirstOrDefaultAsync(i => i.PharmacyId == pharmacyId && i.MedicineId == medicineId);
-
-        var isNew = record is null;
-        if (record is null)
+        return await _context.ExecuteRetryableAsync(async () =>
         {
-            record = new InventoryRecord
+            await using var transaction = await _context.Database.BeginTransactionAsync();
+
+            var record = await _context.InventoryRecords
+                .FirstOrDefaultAsync(i => i.PharmacyId == pharmacyId && i.MedicineId == medicineId);
+
+            var isNew = record is null;
+            if (record is null)
             {
-                PharmacyId = pharmacyId,
-                MedicineId = medicineId,
-                Quantity = quantity,
-                LowStockThreshold = lowStockThreshold,
-                Status = derivedStatus,
-                UnknownReason = null,
-                LastUpdated = now,
-                LastVerified = null,
-                IsUnderReview = false
-            };
-            _context.InventoryRecords.Add(record);
-        }
-        else
-        {
-            record.Quantity = quantity;
-            record.LowStockThreshold = lowStockThreshold;
-            record.Status = derivedStatus;
-            record.UnknownReason = null;
-            record.LastUpdated = now;
-            record.IsUnderReview = false;
-        }
+                record = new InventoryRecord
+                {
+                    PharmacyId = pharmacyId,
+                    MedicineId = medicineId,
+                    Quantity = quantity,
+                    LowStockThreshold = lowStockThreshold,
+                    Status = derivedStatus,
+                    UnknownReason = null,
+                    LastUpdated = now,
+                    LastVerified = null,
+                    IsUnderReview = false
+                };
+                _context.InventoryRecords.Add(record);
+            }
+            else
+            {
+                record.Quantity = quantity;
+                record.LowStockThreshold = lowStockThreshold;
+                record.Status = derivedStatus;
+                record.UnknownReason = null;
+                record.LastUpdated = now;
+                record.IsUnderReview = false;
+            }
 
-        var resolvedCount = await ResolveOpenIncidentsAsync(pharmacyId, medicineId, now);
+            var resolvedCount = await ResolveOpenIncidentsAsync(pharmacyId, medicineId, now);
 
-        await _context.SaveChangesAsync();
+            await _context.SaveChangesAsync();
 
-        var details = $"Pharmacy #{pharmacyId}, Medicine #{medicineId}: Quantity={quantity}, Threshold={lowStockThreshold}, Status={derivedStatus}, ResolvedIncidents={resolvedCount}.";
-        await _auditService.LogAsync(
-            actorUserId,
-            actorEmail,
-            isNew ? "InventoryCreated" : "InventoryUpdated",
-            "InventoryRecord",
-            record.Id.ToString(),
-            details);
+            var details = $"Pharmacy #{pharmacyId}, Medicine #{medicineId}: Quantity={quantity}, Threshold={lowStockThreshold}, Status={derivedStatus}, ResolvedIncidents={resolvedCount}.";
+            await _auditService.LogAsync(
+                actorUserId,
+                actorEmail,
+                isNew ? "InventoryCreated" : "InventoryUpdated",
+                "InventoryRecord",
+                record.Id.ToString(),
+                details);
 
-        await transaction.CommitAsync();
-        return ServiceResult<InventoryRecord>.Success(record);
+            await transaction.CommitAsync();
+            return ServiceResult<InventoryRecord>.Success(record);
+        });
     }
 
     public async Task<ServiceResult<int>> ConfirmInventoryAsync(
@@ -121,70 +124,74 @@ public sealed class InventoryService(
         }
 
         var now = DateTime.UtcNow;
-        await using var transaction = await _context.Database.BeginTransactionAsync();
 
-        if (inventoryRecordId.HasValue)
+        return await _context.ExecuteRetryableAsync(async () =>
         {
-            var record = await _context.InventoryRecords
-                .FirstOrDefaultAsync(i => i.Id == inventoryRecordId.Value && i.PharmacyId == pharmacyId);
+            await using var transaction = await _context.Database.BeginTransactionAsync();
 
-            if (record is null)
+            if (inventoryRecordId.HasValue)
             {
-                return ServiceResult<int>.Failure("Inventory record not found for this pharmacy.");
+                var record = await _context.InventoryRecords
+                    .FirstOrDefaultAsync(i => i.Id == inventoryRecordId.Value && i.PharmacyId == pharmacyId);
+
+                if (record is null)
+                {
+                    return ServiceResult<int>.Failure("Inventory record not found for this pharmacy.");
+                }
+
+                record.LastVerified = now;
+                record.IsUnderReview = false;
+                record.UnknownReason = null;
+                record.Status = DeriveStatus(record.Quantity, record.LowStockThreshold);
+
+                var resolvedCount = await ResolveOpenIncidentsAsync(pharmacyId, record.MedicineId, now);
+
+                await _context.SaveChangesAsync();
+
+                await _auditService.LogAsync(
+                    actorUserId,
+                    actorEmail,
+                    "InventoryConfirmed",
+                    "InventoryRecord",
+                    record.Id.ToString(),
+                    $"Confirmed stock for Pharmacy #{pharmacyId}, Medicine #{record.MedicineId} without changing quantity. Status={record.Status}, ResolvedIncidents={resolvedCount}.");
+
+                await transaction.CommitAsync();
+                return ServiceResult<int>.Success(1);
             }
 
-            record.LastVerified = now;
-            record.IsUnderReview = false;
-            record.UnknownReason = null;
-            record.Status = DeriveStatus(record.Quantity, record.LowStockThreshold);
+            var records = await _context.InventoryRecords
+                .Where(i => i.PharmacyId == pharmacyId)
+                .ToListAsync();
 
-            var resolvedCount = await ResolveOpenIncidentsAsync(pharmacyId, record.MedicineId, now);
+            if (records.Count == 0)
+            {
+                return ServiceResult<int>.Failure("No inventory records found for this pharmacy.");
+            }
+
+            foreach (var record in records)
+            {
+                record.LastVerified = now;
+                record.IsUnderReview = false;
+                record.UnknownReason = null;
+                record.Status = DeriveStatus(record.Quantity, record.LowStockThreshold);
+            }
+
+            var allResolvedCount = await ResolveOpenIncidentsAsync(pharmacyId, medicineId: null, now);
 
             await _context.SaveChangesAsync();
 
             await _auditService.LogAsync(
                 actorUserId,
                 actorEmail,
-                "InventoryConfirmed",
-                "InventoryRecord",
-                record.Id.ToString(),
-                $"Confirmed stock for Pharmacy #{pharmacyId}, Medicine #{record.MedicineId} without changing quantity. Status={record.Status}, ResolvedIncidents={resolvedCount}.");
+                "InventoryBulkConfirmed",
+                "Pharmacy",
+                pharmacyId.ToString(),
+                $"Confirmed all {records.Count} inventory items for Pharmacy #{pharmacyId}. ResolvedIncidents={allResolvedCount}.");
 
             await transaction.CommitAsync();
-            return ServiceResult<int>.Success(1);
-        }
-
-        var records = await _context.InventoryRecords
-            .Where(i => i.PharmacyId == pharmacyId)
-            .ToListAsync();
-
-        if (records.Count == 0)
-        {
-            return ServiceResult<int>.Failure("No inventory records found for this pharmacy.");
-        }
-
-        foreach (var record in records)
-        {
-            record.LastVerified = now;
-            record.IsUnderReview = false;
-            record.UnknownReason = null;
-            record.Status = DeriveStatus(record.Quantity, record.LowStockThreshold);
-        }
-
-        var allResolvedCount = await ResolveOpenIncidentsAsync(pharmacyId, medicineId: null, now);
-
-        await _context.SaveChangesAsync();
-
-        await _auditService.LogAsync(
-            actorUserId,
-            actorEmail,
-            "InventoryBulkConfirmed",
-            "Pharmacy",
-            pharmacyId.ToString(),
-            $"Confirmed all {records.Count} inventory items for Pharmacy #{pharmacyId}. ResolvedIncidents={allResolvedCount}.");
-
-        await transaction.CommitAsync();
-        return ServiceResult<int>.Success(records.Count);
+            return ServiceResult<int>.Success(records.Count);
+        });
     }
 
     private async Task<int> ResolveOpenIncidentsAsync(int pharmacyId, int? medicineId, DateTime resolvedAt)

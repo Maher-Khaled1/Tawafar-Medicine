@@ -86,82 +86,85 @@ public sealed class ReservationService(
 
         var now = DateTime.UtcNow;
 
-        await using var transaction = await _context.Database.BeginTransactionAsync();
-
-        var inventoryRecord = await _context.InventoryRecords
-            .FirstOrDefaultAsync(i => i.PharmacyId == pharmacyId && i.MedicineId == medicineId);
-
-        if (inventoryRecord is null)
+        return await _context.ExecuteRetryableAsync(async () =>
         {
-            return ServiceResult<Reservation>.Failure("This medicine is not listed at the selected pharmacy.");
-        }
+            await using var transaction = await _context.Database.BeginTransactionAsync();
 
-        var latestTimestamp = inventoryRecord.LastVerified.HasValue && inventoryRecord.LastVerified.Value > inventoryRecord.LastUpdated
-            ? inventoryRecord.LastVerified.Value
-            : inventoryRecord.LastUpdated;
+            var inventoryRecord = await _context.InventoryRecords
+                .FirstOrDefaultAsync(i => i.PharmacyId == pharmacyId && i.MedicineId == medicineId);
 
-        if (inventoryRecord.IsUnderReview || (now - latestTimestamp) > TimeSpan.FromHours(48))
-        {
-            return ServiceResult<Reservation>.Failure("Cannot reserve an item whose availability is currently Unknown.");
-        }
+            if (inventoryRecord is null)
+            {
+                return ServiceResult<Reservation>.Failure("This medicine is not listed at the selected pharmacy.");
+            }
 
-        var currentDerivedStatus = _inventoryService.DeriveStatus(
-            inventoryRecord.Quantity,
-            inventoryRecord.LowStockThreshold);
+            var latestTimestamp = inventoryRecord.LastVerified.HasValue && inventoryRecord.LastVerified.Value > inventoryRecord.LastUpdated
+                ? inventoryRecord.LastVerified.Value
+                : inventoryRecord.LastUpdated;
 
-        if (currentDerivedStatus != AvailabilityStatus.Available && currentDerivedStatus != AvailabilityStatus.LowStock)
-        {
-            return ServiceResult<Reservation>.Failure("This medicine is currently out of stock.");
-        }
+            if (inventoryRecord.IsUnderReview || (now - latestTimestamp) > TimeSpan.FromHours(48))
+            {
+                return ServiceResult<Reservation>.Failure("Cannot reserve an item whose availability is currently Unknown.");
+            }
 
-        if (quantity > inventoryRecord.Quantity)
-        {
-            return ServiceResult<Reservation>.Failure("Requested quantity exceeds available stock.");
-        }
+            var currentDerivedStatus = _inventoryService.DeriveStatus(
+                inventoryRecord.Quantity,
+                inventoryRecord.LowStockThreshold);
 
-        // Atomic stock deduction guarded by Quantity >= quantity and !IsUnderReview.
-        var rowsAffected = await _context.InventoryRecords
-            .Where(i => i.Id == inventoryRecord.Id
-                     && !i.IsUnderReview
-                     && i.Quantity >= quantity)
-            .ExecuteUpdateAsync(setters => setters
-                .SetProperty(i => i.Quantity, i => i.Quantity - quantity));
+            if (currentDerivedStatus != AvailabilityStatus.Available && currentDerivedStatus != AvailabilityStatus.LowStock)
+            {
+                return ServiceResult<Reservation>.Failure("This medicine is currently out of stock.");
+            }
 
-        if (rowsAffected == 0)
-        {
-            await transaction.RollbackAsync();
-            return ServiceResult<Reservation>.Failure("Insufficient stock available for reservation.");
-        }
+            if (quantity > inventoryRecord.Quantity)
+            {
+                return ServiceResult<Reservation>.Failure("Requested quantity exceeds available stock.");
+            }
 
-        await _context.Entry(inventoryRecord).ReloadAsync();
-        inventoryRecord.Status = _inventoryService.DeriveStatus(
-            inventoryRecord.Quantity,
-            inventoryRecord.LowStockThreshold);
+            // Atomic stock deduction guarded by Quantity >= quantity and !IsUnderReview.
+            var rowsAffected = await _context.InventoryRecords
+                .Where(i => i.Id == inventoryRecord.Id
+                         && !i.IsUnderReview
+                         && i.Quantity >= quantity)
+                .ExecuteUpdateAsync(setters => setters
+                    .SetProperty(i => i.Quantity, i => i.Quantity - quantity));
 
-        var reservation = new Reservation
-        {
-            UserId = userId,
-            PharmacyId = pharmacyId,
-            MedicineId = medicineId,
-            Quantity = quantity,
-            Status = ReservationStatus.PendingConfirmation,
-            CreatedAt = now,
-            ExpiresAt = now.AddMinutes(10)
-        };
+            if (rowsAffected == 0)
+            {
+                await transaction.RollbackAsync();
+                return ServiceResult<Reservation>.Failure("Insufficient stock available for reservation.");
+            }
 
-        _context.Reservations.Add(reservation);
-        await _context.SaveChangesAsync();
+            await _context.Entry(inventoryRecord).ReloadAsync();
+            inventoryRecord.Status = _inventoryService.DeriveStatus(
+                inventoryRecord.Quantity,
+                inventoryRecord.LowStockThreshold);
 
-        await _auditService.LogAsync(
-            user.Id,
-            user.Email,
-            "ReservationCreated",
-            "Reservation",
-            reservation.Id.ToString(),
-            $"Created reservation for {quantity} unit(s) of Medicine #{medicineId} at Pharmacy #{pharmacyId}. Remaining stock={inventoryRecord.Quantity}, Status={inventoryRecord.Status}.");
+            var reservation = new Reservation
+            {
+                UserId = userId,
+                PharmacyId = pharmacyId,
+                MedicineId = medicineId,
+                Quantity = quantity,
+                Status = ReservationStatus.PendingConfirmation,
+                CreatedAt = now,
+                ExpiresAt = now.AddMinutes(10)
+            };
 
-        await transaction.CommitAsync();
-        return ServiceResult<Reservation>.Success(reservation);
+            _context.Reservations.Add(reservation);
+            await _context.SaveChangesAsync();
+
+            await _auditService.LogAsync(
+                user.Id,
+                user.Email,
+                "ReservationCreated",
+                "Reservation",
+                reservation.Id.ToString(),
+                $"Created reservation for {quantity} unit(s) of Medicine #{medicineId} at Pharmacy #{pharmacyId}. Remaining stock={inventoryRecord.Quantity}, Status={inventoryRecord.Status}.");
+
+            await transaction.CommitAsync();
+            return ServiceResult<Reservation>.Success(reservation);
+        });
     }
 
     public async Task<ServiceResult<Reservation>> ConfirmReservationAsync(
@@ -263,67 +266,76 @@ public sealed class ReservationService(
                 "A cancellation reason is required when cancelled by the pharmacy.");
         }
 
-        await using var transaction = await _context.Database.BeginTransactionAsync();
-
-        var reservation = await _context.Reservations
-            .FirstOrDefaultAsync(r => r.Id == reservationId);
-
-        if (reservation is null)
+        var result = await _context.ExecuteRetryableAsync(async () =>
         {
-            return ServiceResult<Reservation>.Failure("Reservation not found.");
+            await using var transaction = await _context.Database.BeginTransactionAsync();
+
+            var reservation = await _context.Reservations
+                .FirstOrDefaultAsync(r => r.Id == reservationId);
+
+            if (reservation is null)
+            {
+                return ServiceResult<Reservation>.Failure("Reservation not found.");
+            }
+
+            if (reservation.Status != ReservationStatus.PendingConfirmation
+                && reservation.Status != ReservationStatus.Confirmed)
+            {
+                return ServiceResult<Reservation>.Failure(
+                    $"Reservation cannot be cancelled in its current state ({reservation.Status}).");
+            }
+
+            // Atomically restore reserved units back to inventory.
+            await _context.InventoryRecords
+                .Where(i => i.PharmacyId == reservation.PharmacyId && i.MedicineId == reservation.MedicineId)
+                .ExecuteUpdateAsync(setters => setters
+                    .SetProperty(i => i.Quantity, i => i.Quantity + reservation.Quantity));
+
+            var inventoryRecord = await _context.InventoryRecords
+                .FirstOrDefaultAsync(i => i.PharmacyId == reservation.PharmacyId && i.MedicineId == reservation.MedicineId);
+
+            if (inventoryRecord is not null && !inventoryRecord.IsUnderReview)
+            {
+                inventoryRecord.Status = _inventoryService.DeriveStatus(
+                    inventoryRecord.Quantity,
+                    inventoryRecord.LowStockThreshold);
+            }
+
+            reservation.Status = cancelledByPharmacy
+                ? ReservationStatus.CancelledByPharmacy
+                : ReservationStatus.CancelledByUser;
+
+            var trimmedReason = string.IsNullOrWhiteSpace(reason) ? null : reason.Trim();
+            reservation.CancelReason = trimmedReason is not null && trimmedReason.Length > 300
+                ? trimmedReason[..300]
+                : trimmedReason;
+
+            await _context.SaveChangesAsync();
+
+            var action = cancelledByPharmacy
+                ? "ReservationCancelledByPharmacy"
+                : "ReservationCancelledByUser";
+
+            await _auditService.LogAsync(
+                actorUserId,
+                actorEmail,
+                action,
+                "Reservation",
+                reservation.Id.ToString(),
+                $"Cancelled reservation #{reservation.Id} ({action}) for Pharmacy #{reservation.PharmacyId}. Restored {reservation.Quantity} unit(s). Reason: {reservation.CancelReason ?? "None"}.");
+
+            await transaction.CommitAsync();
+            return ServiceResult<Reservation>.Success(reservation);
+        });
+
+        if (!result.Succeeded)
+        {
+            return result;
         }
 
-        if (reservation.Status != ReservationStatus.PendingConfirmation
-            && reservation.Status != ReservationStatus.Confirmed)
-        {
-            return ServiceResult<Reservation>.Failure(
-                $"Reservation cannot be cancelled in its current state ({reservation.Status}).");
-        }
+        await _trustService.RecalculatePharmacyScoresAsync(result.Data!.PharmacyId);
 
-        // Atomically restore reserved units back to inventory.
-        await _context.InventoryRecords
-            .Where(i => i.PharmacyId == reservation.PharmacyId && i.MedicineId == reservation.MedicineId)
-            .ExecuteUpdateAsync(setters => setters
-                .SetProperty(i => i.Quantity, i => i.Quantity + reservation.Quantity));
-
-        var inventoryRecord = await _context.InventoryRecords
-            .FirstOrDefaultAsync(i => i.PharmacyId == reservation.PharmacyId && i.MedicineId == reservation.MedicineId);
-
-        if (inventoryRecord is not null && !inventoryRecord.IsUnderReview)
-        {
-            inventoryRecord.Status = _inventoryService.DeriveStatus(
-                inventoryRecord.Quantity,
-                inventoryRecord.LowStockThreshold);
-        }
-
-        reservation.Status = cancelledByPharmacy
-            ? ReservationStatus.CancelledByPharmacy
-            : ReservationStatus.CancelledByUser;
-
-        var trimmedReason = string.IsNullOrWhiteSpace(reason) ? null : reason.Trim();
-        reservation.CancelReason = trimmedReason is not null && trimmedReason.Length > 300
-            ? trimmedReason[..300]
-            : trimmedReason;
-
-        await _context.SaveChangesAsync();
-
-        var action = cancelledByPharmacy
-            ? "ReservationCancelledByPharmacy"
-            : "ReservationCancelledByUser";
-
-        await _auditService.LogAsync(
-            actorUserId,
-            actorEmail,
-            action,
-            "Reservation",
-            reservation.Id.ToString(),
-            $"Cancelled reservation #{reservation.Id} ({action}) for Pharmacy #{reservation.PharmacyId}. Restored {reservation.Quantity} unit(s). Reason: {reservation.CancelReason ?? "None"}.");
-
-        await transaction.CommitAsync();
-
-        await _trustService.RecalculatePharmacyScoresAsync(reservation.PharmacyId);
-
-        return ServiceResult<Reservation>.Success(reservation);
+        return result;
     }
 
     public async Task<int> ExpireOverdueReservationsAsync(CancellationToken cancellationToken = default)
@@ -343,59 +355,66 @@ public sealed class ReservationService(
             return 0;
         }
 
-        await using var transaction = await _context.Database.BeginTransactionAsync(cancellationToken);
-
-        var expiredCount = 0;
-        var affectedPharmacyIds = new HashSet<int>();
-
-        foreach (var item in overdueItems)
-        {
-            var updatedRows = await _context.Reservations
-                .Where(r => r.Id == item.Id
-                         && (r.Status == ReservationStatus.PendingConfirmation
-                             || r.Status == ReservationStatus.Confirmed)
-                         && r.ExpiresAt <= now)
-                .ExecuteUpdateAsync(setters => setters
-                    .SetProperty(r => r.Status, ReservationStatus.Expired), cancellationToken);
-
-            if (updatedRows == 0)
+        var (expiredCount, affectedPharmacyIds) = await _context.ExecuteRetryableAsync(
+            async ct =>
             {
-                continue;
-            }
+                await using var transaction = await _context.Database.BeginTransactionAsync(ct);
 
-            expiredCount++;
-            affectedPharmacyIds.Add(item.PharmacyId);
+                var count = 0;
+                var pharmacyIds = new HashSet<int>();
 
-            await _context.InventoryRecords
-                .Where(i => i.PharmacyId == item.PharmacyId && i.MedicineId == item.MedicineId)
-                .ExecuteUpdateAsync(setters => setters
-                    .SetProperty(i => i.Quantity, i => i.Quantity + item.Quantity), cancellationToken);
-
-            var inventoryRecord = await _context.InventoryRecords
-                .FirstOrDefaultAsync(i => i.PharmacyId == item.PharmacyId && i.MedicineId == item.MedicineId, cancellationToken);
-
-            if (inventoryRecord is not null)
-            {
-                await _context.Entry(inventoryRecord).ReloadAsync(cancellationToken);
-                if (!inventoryRecord.IsUnderReview)
+                foreach (var item in overdueItems)
                 {
-                    inventoryRecord.Status = _inventoryService.DeriveStatus(
-                        inventoryRecord.Quantity,
-                        inventoryRecord.LowStockThreshold);
+                    var updatedRows = await _context.Reservations
+                        .Where(r => r.Id == item.Id
+                                 && (r.Status == ReservationStatus.PendingConfirmation
+                                     || r.Status == ReservationStatus.Confirmed)
+                                 && r.ExpiresAt <= now)
+                        .ExecuteUpdateAsync(setters => setters
+                            .SetProperty(r => r.Status, ReservationStatus.Expired), ct);
+
+                    if (updatedRows == 0)
+                    {
+                        continue;
+                    }
+
+                    count++;
+                    pharmacyIds.Add(item.PharmacyId);
+
+                    await _context.InventoryRecords
+                        .Where(i => i.PharmacyId == item.PharmacyId && i.MedicineId == item.MedicineId)
+                        .ExecuteUpdateAsync(setters => setters
+                            .SetProperty(i => i.Quantity, i => i.Quantity + item.Quantity), ct);
+
+                    var inventoryRecord = await _context.InventoryRecords
+                        .FirstOrDefaultAsync(i => i.PharmacyId == item.PharmacyId && i.MedicineId == item.MedicineId, ct);
+
+                    if (inventoryRecord is not null)
+                    {
+                        await _context.Entry(inventoryRecord).ReloadAsync(ct);
+                        if (!inventoryRecord.IsUnderReview)
+                        {
+                            inventoryRecord.Status = _inventoryService.DeriveStatus(
+                                inventoryRecord.Quantity,
+                                inventoryRecord.LowStockThreshold);
+                        }
+                    }
+
+                    await _auditService.LogAsync(
+                        actorUserId: null,
+                        actorEmail: "System",
+                        action: "ReservationExpired",
+                        targetEntity: "Reservation",
+                        targetId: item.Id.ToString(),
+                        details: $"Auto-expired overdue reservation #{item.Id} (was {item.Status}) for Pharmacy #{item.PharmacyId}, Medicine #{item.MedicineId}. Restored {item.Quantity} unit(s) to inventory.");
                 }
-            }
 
-            await _auditService.LogAsync(
-                actorUserId: null,
-                actorEmail: "System",
-                action: "ReservationExpired",
-                targetEntity: "Reservation",
-                targetId: item.Id.ToString(),
-                details: $"Auto-expired overdue reservation #{item.Id} (was {item.Status}) for Pharmacy #{item.PharmacyId}, Medicine #{item.MedicineId}. Restored {item.Quantity} unit(s) to inventory.");
-        }
+                await _context.SaveChangesAsync(ct);
+                await transaction.CommitAsync(ct);
 
-        await _context.SaveChangesAsync(cancellationToken);
-        await transaction.CommitAsync(cancellationToken);
+                return (count, pharmacyIds);
+            },
+            cancellationToken);
 
         foreach (var pharmacyId in affectedPharmacyIds)
         {

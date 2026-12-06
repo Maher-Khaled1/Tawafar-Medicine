@@ -185,44 +185,48 @@ public sealed class AdminService(
             return ServiceResult<Pharmacy>.Failure("Invalid target verification status.");
         }
 
-        var pharmacy = await _context.Pharmacies.FirstOrDefaultAsync(p => p.Id == pharmacyId);
-        if (pharmacy is null)
-        {
-            return ServiceResult<Pharmacy>.Failure("Pharmacy not found.");
-        }
-
-        if (pharmacy.VerificationStatus == targetStatus)
-        {
-            return ServiceResult<Pharmacy>.Failure($"Pharmacy is already {targetStatus}.");
-        }
-
-        var oldStatus = pharmacy.VerificationStatus;
         var trimmedReason = reason.Trim();
 
-        await using var transaction = await _context.Database.BeginTransactionAsync();
-
-        pharmacy.VerificationStatus = targetStatus;
-        await _context.SaveChangesAsync();
-
-        var actionName = (oldStatus, targetStatus) switch
+        return await _context.ExecuteRetryableAsync(async () =>
         {
-            (_, VerificationStatus.Rejected) => "PharmacyRejected",
-            (_, VerificationStatus.Suspended) => "PharmacySuspended",
-            (VerificationStatus.Rejected, VerificationStatus.Verified) => "PharmacyReactivated",
-            (VerificationStatus.Suspended, VerificationStatus.Verified) => "PharmacyReactivated",
-            _ => "PharmacyApproved"
-        };
+            var pharmacy = await _context.Pharmacies.FirstOrDefaultAsync(p => p.Id == pharmacyId);
+            if (pharmacy is null)
+            {
+                return ServiceResult<Pharmacy>.Failure("Pharmacy not found.");
+            }
 
-        await _auditService.LogAsync(
-            actorUserId,
-            actorEmail,
-            actionName,
-            "Pharmacy",
-            pharmacy.Id.ToString(),
-            $"Pharmacy '{pharmacy.Name}' ({pharmacy.LicenseNumber}) changed from {oldStatus} to {targetStatus}. Reason: {trimmedReason}");
+            if (pharmacy.VerificationStatus == targetStatus)
+            {
+                return ServiceResult<Pharmacy>.Failure($"Pharmacy is already {targetStatus}.");
+            }
 
-        await transaction.CommitAsync();
-        return ServiceResult<Pharmacy>.Success(pharmacy);
+            var oldStatus = pharmacy.VerificationStatus;
+
+            await using var transaction = await _context.Database.BeginTransactionAsync();
+
+            pharmacy.VerificationStatus = targetStatus;
+            await _context.SaveChangesAsync();
+
+            var actionName = (oldStatus, targetStatus) switch
+            {
+                (_, VerificationStatus.Rejected) => "PharmacyRejected",
+                (_, VerificationStatus.Suspended) => "PharmacySuspended",
+                (VerificationStatus.Rejected, VerificationStatus.Verified) => "PharmacyReactivated",
+                (VerificationStatus.Suspended, VerificationStatus.Verified) => "PharmacyReactivated",
+                _ => "PharmacyApproved"
+            };
+
+            await _auditService.LogAsync(
+                actorUserId,
+                actorEmail,
+                actionName,
+                "Pharmacy",
+                pharmacy.Id.ToString(),
+                $"Pharmacy '{pharmacy.Name}' ({pharmacy.LicenseNumber}) changed from {oldStatus} to {targetStatus}. Reason: {trimmedReason}");
+
+            await transaction.CommitAsync();
+            return ServiceResult<Pharmacy>.Success(pharmacy);
+        });
     }
 
     public async Task<AdminIncidentsViewModel> GetIncidentsAsync(
@@ -309,62 +313,65 @@ public sealed class AdminService(
             return ServiceResult<InconsistencyIncident>.Failure("A reason note is required.");
         }
 
-        var incident = await _context.InconsistencyIncidents
-            .Include(i => i.Pharmacy)
-            .Include(i => i.Medicine)
-            .FirstOrDefaultAsync(i => i.Id == incidentId);
-
-        if (incident is null)
-        {
-            return ServiceResult<InconsistencyIncident>.Failure("Inconsistency incident not found.");
-        }
-
-        if (incident.State != IncidentState.Open && incident.State != IncidentState.Escalated)
-        {
-            return ServiceResult<InconsistencyIncident>.Failure(
-                $"Incident #{incidentId} is already {incident.State}.");
-        }
-
         var utcNow = DateTime.UtcNow;
         var trimmedReason = reason.Trim();
 
-        await using var transaction = await _context.Database.BeginTransactionAsync();
-
-        incident.State = targetState;
-        incident.ResolvedAt = utcNow;
-
-        var clearedReview = false;
-        if (targetState == IncidentState.Dismissed)
+        return await _context.ExecuteRetryableAsync(async () =>
         {
-            var inventoryRecord = await _context.InventoryRecords
-                .FirstOrDefaultAsync(ir => ir.PharmacyId == incident.PharmacyId && ir.MedicineId == incident.MedicineId);
+            var incident = await _context.InconsistencyIncidents
+                .Include(i => i.Pharmacy)
+                .Include(i => i.Medicine)
+                .FirstOrDefaultAsync(i => i.Id == incidentId);
 
-            if (inventoryRecord is not null && inventoryRecord.IsUnderReview)
+            if (incident is null)
             {
-                inventoryRecord.IsUnderReview = false;
-                inventoryRecord.UnknownReason = null;
-                inventoryRecord.Status = _inventoryService.DeriveStatus(
-                    inventoryRecord.Quantity,
-                    inventoryRecord.LowStockThreshold);
-                clearedReview = true;
+                return ServiceResult<InconsistencyIncident>.Failure("Inconsistency incident not found.");
             }
-        }
 
-        await _context.SaveChangesAsync();
+            if (incident.State != IncidentState.Open && incident.State != IncidentState.Escalated)
+            {
+                return ServiceResult<InconsistencyIncident>.Failure(
+                    $"Incident #{incidentId} is already {incident.State}.");
+            }
 
-        var actionName = targetState == IncidentState.Dismissed ? "IncidentDismissed" : "IncidentResolved";
-        var reviewNote = clearedReview ? " Cleared InventoryRecord.IsUnderReview." : string.Empty;
+            await using var transaction = await _context.Database.BeginTransactionAsync();
 
-        await _auditService.LogAsync(
-            actorUserId,
-            actorEmail,
-            actionName,
-            "InconsistencyIncident",
-            incident.Id.ToString(),
-            $"{targetState} Incident #{incident.Id} (Pharmacy '{incident.Pharmacy.Name}', Medicine '{incident.Medicine.NameEn}').{reviewNote} Reason: {trimmedReason}");
+            incident.State = targetState;
+            incident.ResolvedAt = utcNow;
 
-        await transaction.CommitAsync();
-        return ServiceResult<InconsistencyIncident>.Success(incident);
+            var clearedReview = false;
+            if (targetState == IncidentState.Dismissed)
+            {
+                var inventoryRecord = await _context.InventoryRecords
+                    .FirstOrDefaultAsync(ir => ir.PharmacyId == incident.PharmacyId && ir.MedicineId == incident.MedicineId);
+
+                if (inventoryRecord is not null && inventoryRecord.IsUnderReview)
+                {
+                    inventoryRecord.IsUnderReview = false;
+                    inventoryRecord.UnknownReason = null;
+                    inventoryRecord.Status = _inventoryService.DeriveStatus(
+                        inventoryRecord.Quantity,
+                        inventoryRecord.LowStockThreshold);
+                    clearedReview = true;
+                }
+            }
+
+            await _context.SaveChangesAsync();
+
+            var actionName = targetState == IncidentState.Dismissed ? "IncidentDismissed" : "IncidentResolved";
+            var reviewNote = clearedReview ? " Cleared InventoryRecord.IsUnderReview." : string.Empty;
+
+            await _auditService.LogAsync(
+                actorUserId,
+                actorEmail,
+                actionName,
+                "InconsistencyIncident",
+                incident.Id.ToString(),
+                $"{targetState} Incident #{incident.Id} (Pharmacy '{incident.Pharmacy.Name}', Medicine '{incident.Medicine.NameEn}').{reviewNote} Reason: {trimmedReason}");
+
+            await transaction.CommitAsync();
+            return ServiceResult<InconsistencyIncident>.Success(incident);
+        });
     }
 
     public async Task<AdminMedicinesViewModel> GetMedicinesAsync(
@@ -453,34 +460,37 @@ public sealed class AdminService(
             return ServiceResult<Medicine>.Failure("Selected category was not found.");
         }
 
-        var medicine = new Medicine
+        return await _context.ExecuteRetryableAsync(async () =>
         {
-            NameEn = input.NameEn.Trim(),
-            NameAr = input.NameAr.Trim(),
-            GenericName = input.GenericName.Trim(),
-            Strength = input.Strength.Trim(),
-            DosageForm = input.DosageForm.Trim(),
-            PackageSize = input.PackageSize.Trim(),
-            CategoryId = input.CategoryId,
-            PrescriptionType = input.PrescriptionType,
-            IsActive = true
-        };
+            var medicine = new Medicine
+            {
+                NameEn = input.NameEn.Trim(),
+                NameAr = input.NameAr.Trim(),
+                GenericName = input.GenericName.Trim(),
+                Strength = input.Strength.Trim(),
+                DosageForm = input.DosageForm.Trim(),
+                PackageSize = input.PackageSize.Trim(),
+                CategoryId = input.CategoryId,
+                PrescriptionType = input.PrescriptionType,
+                IsActive = true
+            };
 
-        await using var transaction = await _context.Database.BeginTransactionAsync();
+            await using var transaction = await _context.Database.BeginTransactionAsync();
 
-        _context.Medicines.Add(medicine);
-        await _context.SaveChangesAsync();
+            _context.Medicines.Add(medicine);
+            await _context.SaveChangesAsync();
 
-        await _auditService.LogAsync(
-            actorUserId,
-            actorEmail,
-            "MedicineCreated",
-            "Medicine",
-            medicine.Id.ToString(),
-            $"Added medicine '{medicine.NameEn}' ({medicine.NameAr}), {medicine.Strength} {medicine.DosageForm}, Category={category.NameEn}, PrescriptionType={medicine.PrescriptionType}.");
+            await _auditService.LogAsync(
+                actorUserId,
+                actorEmail,
+                "MedicineCreated",
+                "Medicine",
+                medicine.Id.ToString(),
+                $"Added medicine '{medicine.NameEn}' ({medicine.NameAr}), {medicine.Strength} {medicine.DosageForm}, Category={category.NameEn}, PrescriptionType={medicine.PrescriptionType}.");
 
-        await transaction.CommitAsync();
-        return ServiceResult<Medicine>.Success(medicine);
+            await transaction.CommitAsync();
+            return ServiceResult<Medicine>.Success(medicine);
+        });
     }
 
     public async Task<ServiceResult<Medicine>> ToggleMedicineStatusAsync(
@@ -488,27 +498,30 @@ public sealed class AdminService(
         string actorUserId,
         string actorEmail)
     {
-        var medicine = await _context.Medicines.FirstOrDefaultAsync(m => m.Id == medicineId);
-        if (medicine is null)
+        return await _context.ExecuteRetryableAsync(async () =>
         {
-            return ServiceResult<Medicine>.Failure("Medicine not found.");
-        }
+            var medicine = await _context.Medicines.FirstOrDefaultAsync(m => m.Id == medicineId);
+            if (medicine is null)
+            {
+                return ServiceResult<Medicine>.Failure("Medicine not found.");
+            }
 
-        await using var transaction = await _context.Database.BeginTransactionAsync();
+            await using var transaction = await _context.Database.BeginTransactionAsync();
 
-        medicine.IsActive = !medicine.IsActive;
-        await _context.SaveChangesAsync();
+            medicine.IsActive = !medicine.IsActive;
+            await _context.SaveChangesAsync();
 
-        await _auditService.LogAsync(
-            actorUserId,
-            actorEmail,
-            medicine.IsActive ? "MedicineActivated" : "MedicineDeactivated",
-            "Medicine",
-            medicine.Id.ToString(),
-            $"Set medicine '{medicine.NameEn}' ({medicine.Strength}) IsActive={medicine.IsActive}.");
+            await _auditService.LogAsync(
+                actorUserId,
+                actorEmail,
+                medicine.IsActive ? "MedicineActivated" : "MedicineDeactivated",
+                "Medicine",
+                medicine.Id.ToString(),
+                $"Set medicine '{medicine.NameEn}' ({medicine.Strength}) IsActive={medicine.IsActive}.");
 
-        await transaction.CommitAsync();
-        return ServiceResult<Medicine>.Success(medicine);
+            await transaction.CommitAsync();
+            return ServiceResult<Medicine>.Success(medicine);
+        });
     }
 
     public async Task<AdminAuditLogsViewModel> GetAuditLogsAsync(
